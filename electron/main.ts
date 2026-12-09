@@ -125,6 +125,7 @@ async function createWindow(): Promise<void> {
     minWidth: 1024,
     minHeight: 680,
     frame: false,
+    show: true,
     backgroundColor: '#1e1e1e',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -132,6 +133,11 @@ async function createWindow(): Promise<void> {
       nodeIntegration: false,
       sandbox: false,
     },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+    mainWindow?.focus();
   });
 
   const devArg = process.argv.find((a) => a.startsWith('--dev-url='));
@@ -142,6 +148,8 @@ async function createWindow(): Promise<void> {
     const distUrl = await startDistServer(path.join(__dirname, '../dist'));
     await mainWindow.loadURL(distUrl);
   }
+  mainWindow.show();
+  mainWindow.focus();
 
   mainWindow.on('maximize', () => mainWindow?.webContents.send('window:maximized', true));
   mainWindow.on('unmaximize', () => mainWindow?.webContents.send('window:maximized', false));
