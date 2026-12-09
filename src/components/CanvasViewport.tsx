@@ -10,7 +10,7 @@ import {
   stampSpotHealingDab,
   stampToningBrushDab,
 } from '../engine/brushEngine';
-import { compositeDocument, createSolidLayer } from '../engine/documentModel';
+import { compositeDocument, createSolidLayer, hasPixels, isPaintable } from '../engine/documentModel';
 import {
   combineSelectionMasks,
   computeSelectionBounds,
@@ -20,6 +20,19 @@ import {
   selectMagicWand,
 } from '../engine/selectionEngine';
 import { useEditorStore } from '../store/useEditorStore';
+
+function paintBlockedMessage(kind: string): string {
+  switch (kind) {
+    case 'smart-object':
+      return 'Smart objects are non-destructive: use smart filters, or Rasterize the layer to paint on it';
+    case 'group':
+      return 'Select a pixel layer inside the group to paint';
+    case 'adjustment':
+      return 'Adjustment layers have no pixels: paint on a pixel layer, or edit the adjustment in Properties';
+    default:
+      return 'This layer cannot be painted on';
+  }
+}
 
 export const CanvasViewport: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -58,7 +71,7 @@ export const CanvasViewport: React.FC = () => {
   const commitLayerPixels = useEditorStore((s) => s.commitLayerPixels);
   const addRasterLayerWithPixels = useEditorStore((s) => s.addRasterLayerWithPixels);
   const addTextLayerAt = useEditorStore((s) => s.addTextLayerAt);
-  const updateLayerMeta = useEditorStore((s) => s.updateLayerMeta);
+  const translateLayerBy = useEditorStore((s) => s.translateLayerBy);
   const pushHistory = useEditorStore((s) => s.pushHistory);
   const setSelectionMask = useEditorStore((s) => s.setSelectionMask);
   const addPathPoint = useEditorStore((s) => s.addPathPoint);
@@ -337,7 +350,9 @@ export const CanvasViewport: React.FC = () => {
 
     if (activeTool === 'wand' || activeTool === 'object-select') {
       const tol = activeTool === 'object-select' ? Math.max(26, wandTolerance + 14) : wandTolerance;
-      const mask = selectMagicWand(activeLayer.pixels, doc.width, doc.height, x - activeLayer.x, y - activeLayer.y, tol);
+      const ownPixels = hasPixels(activeLayer);
+      const src = ownPixels ? activeLayer.pixels : canvasRef.current!.getContext('2d')!.getImageData(0, 0, doc.width, doc.height).data;
+      const mask = selectMagicWand(src, doc.width, doc.height, x - (ownPixels ? activeLayer.x : 0), y - (ownPixels ? activeLayer.y : 0), tol);
       applySelection(mask, e.shiftKey, e.altKey);
       return;
     }
@@ -356,6 +371,10 @@ export const CanvasViewport: React.FC = () => {
 
     if (activeTool === 'bucket') {
       if (activeLayer.locked) return;
+      if (!isPaintable(activeLayer)) {
+        setStatusText(paintBlockedMessage(activeLayer.kind));
+        return;
+      }
       const copy = new Uint8ClampedArray(activeLayer.pixels);
       floodFillPixels(copy, doc.width, doc.height, x - activeLayer.x, y - activeLayer.y, fgColor, wandTolerance, doc.selectionMask);
       commitLayerPixels('Paint Bucket', copy);
@@ -368,6 +387,8 @@ export const CanvasViewport: React.FC = () => {
         active: true,
         startX: x,
         startY: y,
+        lastX: x,
+        lastY: y,
         layerStartX: activeLayer.x,
         layerStartY: activeLayer.y,
       };
@@ -398,6 +419,10 @@ export const CanvasViewport: React.FC = () => {
 
     if (activeLayer.locked) {
       setStatusText('Layer is locked');
+      return;
+    }
+    if (!isPaintable(activeLayer)) {
+      setStatusText(paintBlockedMessage(activeLayer.kind));
       return;
     }
 
@@ -478,12 +503,13 @@ export const CanvasViewport: React.FC = () => {
     }
 
     if (activeTool === 'move') {
-      const dx = Math.round(x - paintingRef.current.startX);
-      const dy = Math.round(y - paintingRef.current.startY);
-      updateLayerMeta(doc.activeLayerId, {
-        x: paintingRef.current.layerStartX + dx,
-        y: paintingRef.current.layerStartY + dy,
-      });
+      const dx = Math.round(x - paintingRef.current.lastX);
+      const dy = Math.round(y - paintingRef.current.lastY);
+      if (dx !== 0 || dy !== 0) {
+        translateLayerBy(doc.activeLayerId, dx, dy);
+        paintingRef.current.lastX += dx; // keep sub-pixel remainder so slow drags are not lost
+        paintingRef.current.lastY += dy;
+      }
       return;
     }
 
@@ -1093,7 +1119,7 @@ export const CanvasViewport: React.FC = () => {
           <span>|</span>
           <span>{doc.width} px × {doc.height} px ({doc.dpi} ppi)</span>
           <span>|</span>
-          <span>Doc: {((doc.width * doc.height * 4 * doc.layers.length) / (1024 * 1024)).toFixed(1)} MB</span>
+          <span>Doc: {((doc.width * doc.height * 4 * doc.layers.filter(hasPixels).length) / (1024 * 1024)).toFixed(1)} MB</span>
         </div>
       </div>
     </div>

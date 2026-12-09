@@ -5,6 +5,9 @@ import { compositeDocument, type DynamicTextWarp } from '../engine/documentModel
 import { useEditorStore } from '../store/useEditorStore';
 import { BrushSettingsPanel } from './RightPanels';
 import { AssetLibraryPanel } from '../modules/assets/AssetLibraryPanel';
+import { ADJUSTMENT_LABELS, ADJUSTMENT_TYPES } from '../engine/adjustmentEngine';
+import { getChildren } from '../engine/layerTree';
+import { AdjustmentProperties, GroupProperties, SmartObjectProperties } from './LayerPropertiesPanels';
 
 export const MidDockPanels: React.FC = () => {
   const midTab = useEditorStore((s) => s.midTab);
@@ -30,6 +33,7 @@ export const MidDockPanels: React.FC = () => {
   const quickInvert = useEditorStore((s) => s.quickInvertActiveLayer);
   const quickDesat = useEditorStore((s) => s.quickDesaturateActiveLayer);
   const setActiveModal = useEditorStore((s) => s.setActiveModal);
+  const addAdjustmentLayer = useEditorStore((s) => s.addAdjustmentLayer);
 
   const navCanvasRef = useRef<HTMLCanvasElement>(null);
   const [openSections, setOpenSections] = useState({
@@ -52,6 +56,13 @@ export const MidDockPanels: React.FC = () => {
   if (midTab === 'adjustments') {
     return (
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+        <div style={{ gridColumn: '1 / -1', fontWeight: 600, color: '#ddd' }}>Add an adjustment layer</div>
+        {ADJUSTMENT_TYPES.map((t) => (
+          <button key={t} className="ps-btn" style={{ borderRadius: 4, padding: '5px 6px', justifyContent: 'center' }} onClick={() => addAdjustmentLayer(t)} title="Non-destructive: edit any time from Properties">
+            {ADJUSTMENT_LABELS[t]}
+          </button>
+        ))}
+        <div style={{ gridColumn: '1 / -1', fontWeight: 600, color: '#ddd', marginTop: 6 }}>Apply directly to pixels (destructive)</div>
         <button className="ps-btn" style={{ borderRadius: 4, padding: '5px 6px', justifyContent: 'center' }} onClick={() => openAdjustmentDialog('brightness-contrast')}>Brightness/Contrast</button>
         <button className="ps-btn" style={{ borderRadius: 4, padding: '5px 6px', justifyContent: 'center' }} onClick={() => openAdjustmentDialog('levels')}>Levels</button>
         <button className="ps-btn" style={{ borderRadius: 4, padding: '5px 6px', justifyContent: 'center' }} onClick={() => openAdjustmentDialog('curves')}>Curves</button>
@@ -90,6 +101,10 @@ export const MidDockPanels: React.FC = () => {
 
   // Properties Tab (Matches Reference Image 1 Document Properties OR Image 2 Type + Dynamic Text!)
   if (!doc || !activeLayer) return <div style={{ color: '#888' }}>No document selected.</div>;
+
+  if (activeLayer.kind === 'adjustment') return <AdjustmentProperties layer={activeLayer} />;
+  if (activeLayer.kind === 'smart-object') return <SmartObjectProperties layer={activeLayer} />;
+  if (activeLayer.kind === 'group') return <GroupProperties layer={activeLayer} childCount={getChildren(doc.layers, activeLayer.id).length} />;
 
   if (activeLayer.kind === 'text' && activeLayer.textProps) {
     const tp = activeLayer.textProps;

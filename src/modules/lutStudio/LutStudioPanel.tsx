@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Sparkles, Upload } from 'lucide-react';
 import { useEditorStore } from '../../store/useEditorStore';
+import { isPaintable } from '../../engine/documentModel';
 import { DEFAULT_CAMERA_RAW, WebGLImageProcessor } from '../cameraRaw/webglProcessor';
 import { buildBuiltinLut, parseCubeLut, type ParsedCubeLut } from './cubeParser';
 
@@ -30,7 +31,7 @@ export const LutStudioPanel: React.FC = () => {
   const handleApply = () => {
     if (!doc) return;
     const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
-    if (!layer) return;
+    if (!layer || !isPaintable(layer)) return;
 
     const canvas = document.createElement('canvas');
     const proc = new WebGLImageProcessor(canvas);

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Minus, Square, X } from 'lucide-react';
 import { useEditorStore } from '../store/useEditorStore';
+import { ADJUSTMENT_LABELS, ADJUSTMENT_TYPES } from '../engine/adjustmentEngine';
 
 interface MenuItem {
   label?: string;
@@ -98,9 +99,24 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
       { separator: true },
       { label: 'Layer Style (fx)...', action: () => onAction('layer:fx') },
       { label: 'Add Layer Mask', action: () => onAction('layer:mask') },
+      { label: 'Add Vector Mask from Path', action: () => onAction('layer:vector-mask') },
+      { label: 'Enable/Disable Vector Mask', action: () => onAction('layer:vector-mask-toggle') },
       { label: 'New Dodge & Burn (50% Gray)', action: () => onAction('layer:dodge-burn') },
       { separator: true },
+      ...ADJUSTMENT_TYPES.map((t) => ({ label: `New Adjustment Layer → ${ADJUSTMENT_LABELS[t]}`, action: () => onAction(`adjlayer:${t}`) })),
+      { separator: true },
+      { label: 'New Group', action: () => onAction('layer:new-group') },
+      { label: 'Group Layers', shortcut: 'Ctrl+G', action: () => onAction('layer:group') },
+      { label: 'Ungroup Layers', shortcut: 'Ctrl+Shift+G', action: () => onAction('layer:ungroup') },
+      { label: 'Create/Release Clipping Mask', shortcut: 'Ctrl+Alt+G', action: () => onAction('layer:clip') },
+      { label: 'Bring Forward', shortcut: 'Ctrl+]', action: () => onAction('layer:forward') },
+      { label: 'Send Backward', shortcut: 'Ctrl+[', action: () => onAction('layer:backward') },
+      { separator: true },
+      { label: 'Convert to Smart Object', action: () => onAction('layer:smart-object') },
+      { label: 'Rasterize Layer', action: () => onAction('layer:rasterize') },
+      { separator: true },
       { label: 'Merge Down', shortcut: 'Ctrl+E', action: () => onAction('layer:merge-down') },
+      { label: 'Merge Group', action: () => onAction('layer:merge-group') },
       { label: 'Flatten Image', action: () => onAction('layer:flatten') },
     ],
     Type: [
