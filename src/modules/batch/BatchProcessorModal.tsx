@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { FolderOpen, Play, X } from 'lucide-react';
 import { decodeBufferToDocument, encodeDocumentToBuffer } from '../../engine/psdCodec';
 import { applySkinSmoothing } from '../../engine/inpaintEngine';
+import { isPaintable } from '../../engine/documentModel';
 import { useEditorStore } from '../../store/useEditorStore';
 
 interface BatchProcessorModalProps {
@@ -43,7 +44,8 @@ export const BatchProcessorModal: React.FC<BatchProcessorModalProps> = ({ onClos
 
         if (chosenAction) {
           for (const step of chosenAction.steps) {
-            const l = doc.layers[doc.layers.length - 1];
+            const l = [...doc.layers].reverse().find(isPaintable);
+            if (!l) continue; // nothing editable (e.g. only groups/adjustments)
             if (step.label.includes('Desaturate')) {
               for (let p = 0; p < l.pixels.length; p += 4) {
                 const g = Math.round(0.299 * l.pixels[p] + 0.587 * l.pixels[p + 1] + 0.114 * l.pixels[p + 2]);

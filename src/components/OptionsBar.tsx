@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEditorStore, type SelectionCombineMode } from '../store/useEditorStore';
+import { hasPixels } from '../engine/documentModel';
 
 const FONT_LIST = [
   'Segoe UI',
@@ -191,7 +192,7 @@ export const OptionsBar: React.FC = () => {
               <span>Show Transform Controls</span>
             </label>
             <div style={{ width: 1, height: 16, background: '#4b4b4b' }} />
-            {doc && activeLayer && (
+            {doc && activeLayer && hasPixels(activeLayer) && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 <button className="ps-icon-btn" title="Align Left Edge" onClick={() => updateLayerMeta(activeLayer.id, { x: 0 })}><AlignStartVertical size={12} /></button>
                 <button className="ps-icon-btn" title="Center Horizontally" onClick={() => updateLayerMeta(activeLayer.id, { x: Math.round((doc.width - activeLayer.width) / 2) })}><AlignCenterVertical size={12} /></button>

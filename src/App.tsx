@@ -4,6 +4,7 @@ import { createNewDocument, createSolidLayer } from './engine/documentModel';
 import { applyEmboss as runEmboss } from './engine/filtersEngine';
 import { applySkinSmoothing as runSkinSmooth } from './engine/inpaintEngine';
 import { decodeBufferToDocument, encodeDocumentToBuffer } from './engine/psdCodec';
+import type { AdjustmentType } from './engine/layerModel';
 import {
   useEditorStore,
   type BottomPanelTab,
@@ -192,6 +193,10 @@ export const App: React.FC = () => {
 
   const handleAction = useCallback(
     async (actionId: string) => {
+      if (actionId.startsWith('adjlayer:')) {
+        useEditorStore.getState().addAdjustmentLayer(actionId.slice('adjlayer:'.length) as AdjustmentType);
+        return;
+      }
       switch (actionId) {
         case 'file:new': setActiveModal('new-doc'); break;
         case 'file:open': {
@@ -276,6 +281,17 @@ export const App: React.FC = () => {
           break;
         }
         case 'layer:merge-down': mergeDownActiveLayer(); break;
+        case 'layer:new-group': useEditorStore.getState().addGroup(); break;
+        case 'layer:group': useEditorStore.getState().groupActiveLayer(); break;
+        case 'layer:ungroup': useEditorStore.getState().ungroupActiveGroup(); break;
+        case 'layer:merge-group': useEditorStore.getState().mergeGroupActive(); break;
+        case 'layer:clip': useEditorStore.getState().toggleClippingMask(); break;
+        case 'layer:smart-object': useEditorStore.getState().convertToSmartObject(); break;
+        case 'layer:rasterize': rasterizeActiveLayer(); break;
+        case 'layer:forward': useEditorStore.getState().stepActiveLayer('up'); break;
+        case 'layer:backward': useEditorStore.getState().stepActiveLayer('down'); break;
+        case 'layer:vector-mask': useEditorStore.getState().addVectorMaskFromActivePath(); break;
+        case 'layer:vector-mask-toggle': useEditorStore.getState().toggleVectorMask(); break;
         case 'layer:flatten': flattenDocument(); break;
         case 'type:add': if (doc) addTextLayerAt('Photoshop Type', doc.width * 0.25, doc.height * 0.4); break;
         case 'type:rasterize': rasterizeActiveLayer(); break;
@@ -401,6 +417,12 @@ export const App: React.FC = () => {
         else if (k === 'c') { e.preventDefault(); copySelectionOrLayer(); }
         else if (k === 'v') { e.preventDefault(); pasteClipboard(); }
         else if (k === 'j') { e.preventDefault(); layerViaCopy(); }
+        else if (k === 'g' && e.altKey) { e.preventDefault(); s.toggleClippingMask(); }
+        else if (k === 'g' && e.shiftKey) { e.preventDefault(); s.ungroupActiveGroup(); }
+        else if (k === 'g') { e.preventDefault(); s.groupActiveLayer(); }
+        else if (k === 'e') { e.preventDefault(); mergeDownActiveLayer(); }
+        else if (e.key === ']') { e.preventDefault(); s.stepActiveLayer('up'); }
+        else if (e.key === '[') { e.preventDefault(); s.stepActiveLayer('down'); }
         else if (k === 't') { e.preventDefault(); beginFreeTransform(); }
         else if (k === 'r') { e.preventDefault(); s.setShowRulers(!s.showRulers); }
         else if (k === 'x' && e.shiftKey) { e.preventDefault(); setActiveModal('liquify'); }

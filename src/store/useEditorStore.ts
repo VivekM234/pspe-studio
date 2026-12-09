@@ -3,14 +3,50 @@ import { DEFAULT_BRUSH_SETTINGS, type BrushSettings, type MixerReservoir } from 
 import { applyLabChannelShift, rgba8ToFloat32, type ColorMode } from '../engine/colorSpace';
 import {
   cloneLayersForHistory,
+  createAdjustmentLayer,
+  createGroupLayer,
   createNewDocument,
   createSolidLayer,
+  hasPixels,
+  isPaintable,
+  parentOf,
+  bakeLayerPixels,
+  renderDocumentPixels,
+  renderLayerSubset,
   renderTextLayerPixels,
+  type AdjustmentSpec,
+  type AdjustmentType,
   type LayerEffects,
   type LayerNode,
   type PsDocument,
+  type SmartFilterSpec,
+  type SmartFilterType,
   type TextLayerProps,
 } from '../engine/documentModel';
+import { ADJUSTMENT_LABELS, defaultAdjustment } from '../engine/adjustmentEngine';
+import { cropLayerMasks, cropRgba, resizeLayerMasks, scalePoints, translatePoints } from '../engine/layerResample';
+import {
+  duplicateLayerTree,
+  getChildren,
+  getDescendantIds,
+  groupLayer,
+  insertAbove,
+  moveLayer,
+  pickActiveAfterRemoval,
+  removeLayerTree,
+  setClipToBelow,
+  stepLayer,
+  translateLayer,
+  ungroupLayer,
+  type MoveTarget,
+} from '../engine/layerTree';
+import {
+  SMART_FILTER_LABELS,
+  convertLayerToSmartObject,
+  createSmartFilter,
+  rasterizeSmartObjectLayer,
+  refreshSmartObject,
+} from '../engine/smartObject';
 import {
   applyDesaturate,
   applyInvert,
@@ -243,6 +279,33 @@ interface EditorState {
   updateActiveTextProps: (patch: Partial<TextLayerProps>) => void;
   setChannelVisibility: (ch: 'r' | 'g' | 'b', visible: boolean) => void;
 
+  // Layer tree
+  setLayerCollapsed: (id: string, collapsed: boolean) => void;
+  addGroup: () => void;
+  groupActiveLayer: () => void;
+  ungroupActiveGroup: () => void;
+  mergeGroupActive: () => void;
+  moveLayerTo: (id: string, target: MoveTarget) => void;
+  stepActiveLayer: (dir: 'up' | 'down') => void;
+  translateLayerBy: (id: string, dx: number, dy: number) => void;
+  toggleClippingMask: () => void;
+
+  // Adjustment layers
+  addAdjustmentLayer: (type: AdjustmentType) => void;
+  /** Live update (no history entry). Call pushHistory(label) when the edit is finished. */
+  updateAdjustment: (layerId: string, spec: AdjustmentSpec) => void;
+
+  // Smart objects & smart filters
+  convertToSmartObject: () => void;
+  addSmartFilter: (type: SmartFilterType) => void;
+  /** Live update (no history entry). */
+  updateSmartFilter: (layerId: string, filterId: string, patch: { enabled?: boolean; spec?: SmartFilterSpec }) => void;
+  removeSmartFilter: (layerId: string, filterId: string) => void;
+
+  // Vector masks
+  addVectorMaskFromActivePath: () => void;
+  toggleVectorMask: () => void;
+
   setSelectionMask: (mask: Uint8ClampedArray | null, bounds: PsDocument['selectionBounds']) => void;
   selectAll: () => void;
   selectSubject: () => void;
@@ -310,6 +373,20 @@ const BUILTIN_PLUGINS: LoadedPlugin[] = [
 ];
 
 const initialDoc = createNewDocument('Untitled-1', 1280, 720, 72, 'white');
+
+/** Restore layers from a history entry, keeping the active layer valid (it may not exist in that state). */
+function restoreSnapshot(d: PsDocument, index: number): PsDocument {
+  const snap = d.history[index];
+  const layers = cloneLayersForHistory(snap.layers);
+  const activeLayerId = layers.some((l) => l.id === d.activeLayerId)
+    ? d.activeLayerId
+    : (layers[layers.length - 1]?.id ?? d.activeLayerId);
+  return { ...d, width: snap.width, height: snap.height, layers, activeLayerId, historyIndex: index };
+}
+
+function activeOf(d: PsDocument): LayerNode | undefined {
+  return d.layers.find((l) => l.id === d.activeLayerId);
+}
 
 function hexToRgba(hex: string): [number, number, number, number] {
   const c = hex.replace('#', '');
@@ -437,7 +514,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setActiveDocId: (activeDocId) => set({ activeDocId, activeFrameIndex: 0 }),
 
-  commitLayerPixels: (label, pixels) =>
+  commitLayerPixels: (label, pixels) => {
+    const cur = get().getActiveDoc();
+    const target = cur ? activeOf(cur) : undefined;
+    if (!target) return;
+    if (!isPaintable(target)) {
+      // Groups/adjustment layers have no pixels; smart objects are edited via smart filters.
+      set({
+        statusText:
+          target.kind === 'smart-object'
+            ? `"${label}" can't edit a smart object directly: add it as a smart filter or Rasterize first`
+            : `"${label}" needs a pixel layer selected`,
+      });
+      return;
+    }
     set((s) => ({
       documents: s.documents.map((d) => {
         if (d.id !== s.activeDocId) return d;
@@ -463,7 +553,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         const history = [...slicedHistory, snap].slice(-40);
         return { ...d, layers: nextLayers, history, historyIndex: history.length - 1 };
       }),
-    })),
+    }));
+  },
 
   pushHistory: (label) =>
     set((s) => ({
@@ -485,31 +576,23 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   undo: () =>
     set((s) => ({
-      documents: s.documents.map((d) => {
-        if (d.id !== s.activeDocId || d.historyIndex <= 0) return d;
-        const nextIdx = d.historyIndex - 1;
-        const snap = d.history[nextIdx];
-        return { ...d, width: snap.width, height: snap.height, layers: cloneLayersForHistory(snap.layers), historyIndex: nextIdx };
-      }),
+      documents: s.documents.map((d) =>
+        d.id !== s.activeDocId || d.historyIndex <= 0 ? d : restoreSnapshot(d, d.historyIndex - 1)
+      ),
     })),
 
   redo: () =>
     set((s) => ({
-      documents: s.documents.map((d) => {
-        if (d.id !== s.activeDocId || d.historyIndex >= d.history.length - 1) return d;
-        const nextIdx = d.historyIndex + 1;
-        const snap = d.history[nextIdx];
-        return { ...d, width: snap.width, height: snap.height, layers: cloneLayersForHistory(snap.layers), historyIndex: nextIdx };
-      }),
+      documents: s.documents.map((d) =>
+        d.id !== s.activeDocId || d.historyIndex >= d.history.length - 1 ? d : restoreSnapshot(d, d.historyIndex + 1)
+      ),
     })),
 
   jumpHistory: (index) =>
     set((s) => ({
-      documents: s.documents.map((d) => {
-        if (d.id !== s.activeDocId || index < 0 || index >= d.history.length) return d;
-        const snap = d.history[index];
-        return { ...d, width: snap.width, height: snap.height, layers: cloneLayersForHistory(snap.layers), historyIndex: index };
-      }),
+      documents: s.documents.map((d) =>
+        d.id !== s.activeDocId || index < 0 || index >= d.history.length ? d : restoreSnapshot(d, index)
+      ),
     })),
 
   setHistoryBrushIndex: (index) =>
@@ -522,8 +605,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       documents: s.documents.map((d) => {
         if (d.id !== s.activeDocId) return d;
-        const layer = createSolidLayer(name || `Layer ${d.layers.length}`, d.width, d.height, 'transparent');
-        return { ...d, layers: [...d.layers, layer], activeLayerId: layer.id };
+        const count = d.layers.filter(hasPixels).length;
+        const layer = createSolidLayer(name || `Layer ${count}`, d.width, d.height, 'transparent');
+        return { ...d, layers: insertAbove(d.layers, d.activeLayerId, layer), activeLayerId: layer.id };
       }),
     }));
     get().pushHistory('New Layer');
@@ -535,7 +619,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         if (d.id !== s.activeDocId) return d;
         const layer = createSolidLayer(name, d.width, d.height, 'transparent');
         layer.pixels = new Uint8ClampedArray(pixels);
-        return { ...d, layers: [...d.layers, layer], activeLayerId: layer.id };
+        return { ...d, layers: insertAbove(d.layers, d.activeLayerId, layer), activeLayerId: layer.id };
       }),
     }));
     get().pushHistory(`Add ${name}`);
@@ -563,18 +647,32 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           warpBend: 50,
         };
         layer.pixels = renderTextLayerPixels(layer);
-        return { ...d, layers: [...d.layers, layer], activeLayerId: layer.id };
+        return { ...d, layers: insertAbove(d.layers, d.activeLayerId, layer), activeLayerId: layer.id };
       }),
       drawerTab: 'type-glyphs',
     }));
     get().pushHistory('Type Tool');
   },
 
+  /** Rasterize Type / Smart Object: bake the current appearance into a plain raster layer. */
   rasterizeActiveLayer: () => {
     const doc = get().getActiveDoc();
     if (!doc) return;
-    const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
-    if (!layer || layer.kind !== 'text') return;
+    const layer = activeOf(doc);
+    if (!layer) return;
+    if (layer.kind === 'smart-object') {
+      set((s) => ({
+        documents: s.documents.map((d) =>
+          d.id === s.activeDocId
+            ? { ...d, layers: d.layers.map((l) => (l.id === layer.id ? rasterizeSmartObjectLayer(l) : l)) }
+            : d
+        ),
+        statusText: 'Rasterized Smart Object',
+      }));
+      get().pushHistory('Rasterize Smart Object');
+      return;
+    }
+    if (layer.kind !== 'text') return;
     const pixels = renderTextLayerPixels(layer);
     get().commitLayerPixels('Rasterize Type', pixels);
   },
@@ -600,19 +698,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       documents: s.documents.map((d) => {
         if (d.id !== s.activeDocId) return d;
-        const idx = d.layers.findIndex((l) => l.id === d.activeLayerId);
-        if (idx < 0) return d;
-        const src = d.layers[idx];
-        const copy: LayerNode = {
-          ...src,
-          id: `layer-${Date.now()}`,
-          name: `${src.name} copy`,
-          pixels: new Uint8ClampedArray(src.pixels),
-          mask: src.mask ? new Uint8ClampedArray(src.mask) : undefined,
-        };
-        const next = [...d.layers];
-        next.splice(idx + 1, 0, copy);
-        return { ...d, layers: next, activeLayerId: copy.id };
+        const r = duplicateLayerTree(d.layers, d.activeLayerId);
+        return r ? { ...d, layers: r.layers, activeLayerId: r.newRootId } : d;
       }),
     }));
     get().pushHistory('Duplicate Layer');
@@ -621,60 +708,69 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   deleteActiveLayer: () => {
     set((s) => ({
       documents: s.documents.map((d) => {
-        if (d.id !== s.activeDocId || d.layers.length <= 1) return d;
-        const next = d.layers.filter((l) => l.id !== d.activeLayerId);
-        return { ...d, layers: next, activeLayerId: next[next.length - 1].id };
+        if (d.id !== s.activeDocId) return d;
+        const { layers: next } = removeLayerTree(d.layers, d.activeLayerId);
+        if (next.length === 0) return d; // a document always keeps at least one layer
+        const activeLayerId = pickActiveAfterRemoval(d.layers, d.activeLayerId, next) ?? next[next.length - 1].id;
+        return { ...d, layers: next, activeLayerId };
       }),
     }));
     get().pushHistory('Delete Layer');
   },
 
+  /** Merge the active layer into the layer directly below it (same group). Effects, masks and clipping are baked in. */
   mergeDownActiveLayer: () => {
+    let merged = false;
     set((s) => ({
       documents: s.documents.map((d) => {
         if (d.id !== s.activeDocId) return d;
-        const idx = d.layers.findIndex((l) => l.id === d.activeLayerId);
-        if (idx <= 0) return d;
-        const top = d.layers[idx];
-        const bottom = d.layers[idx - 1];
-        const c = document.createElement('canvas');
-        c.width = d.width;
-        c.height = d.height;
-        const ctx = c.getContext('2d')!;
-        ctx.putImageData(new ImageData(new Uint8ClampedArray(bottom.pixels), d.width, d.height), bottom.x, bottom.y);
-        const topC = document.createElement('canvas');
-        topC.width = top.width;
-        topC.height = top.height;
-        topC.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(top.pixels), top.width, top.height), 0, 0);
-        ctx.globalAlpha = top.opacity;
-        ctx.drawImage(topC, top.x, top.y);
-        const merged = { ...bottom, pixels: ctx.getImageData(0, 0, d.width, d.height).data };
-        const next = d.layers.filter((_, i) => i !== idx).map((l, i) => (i === idx - 1 ? merged : l));
-        return { ...d, layers: next, activeLayerId: merged.id };
+        const top = activeOf(d);
+        if (!top || top.kind === 'group') return d;
+        const sibs = getChildren(d.layers, parentOf(top));
+        const below = sibs[sibs.findIndex((l) => l.id === top.id) - 1];
+        if (!below || !hasPixels(below) || (top.clipToBelow && below.clipToBelow)) return d;
+
+        const pixels = renderLayerSubset(d, new Set([top.id, below.id]));
+        const base: LayerNode = {
+          ...below,
+          kind: 'raster',
+          x: 0,
+          y: 0,
+          scaleX: 1,
+          scaleY: 1,
+          rotation: 0,
+          width: d.width,
+          height: d.height,
+          pixels,
+          hdrPixels: undefined,
+          opacity: 1,
+          fillOpacity: 1,
+          mask: undefined,
+          vectorMask: undefined,
+          effects: undefined,
+          textProps: undefined,
+          shapeProps: undefined,
+          smartObject: undefined,
+          clipToBelow: below.clipToBelow,
+        };
+        merged = true;
+        return {
+          ...d,
+          layers: d.layers.filter((l) => l.id !== top.id).map((l) => (l.id === below.id ? base : l)),
+          activeLayerId: base.id,
+        };
       }),
     }));
-    get().pushHistory('Merge Down');
+    if (merged) get().pushHistory('Merge Down');
+    else set({ statusText: 'Merge Down needs a pixel layer directly below' });
   },
 
   flattenDocument: () => {
     set((s) => ({
       documents: s.documents.map((d) => {
         if (d.id !== s.activeDocId) return d;
-        const c = document.createElement('canvas');
-        c.width = d.width;
-        c.height = d.height;
-        const ctx = c.getContext('2d')!;
-        for (const l of d.layers) {
-          if (!l.visible) continue;
-          const lc = document.createElement('canvas');
-          lc.width = l.width;
-          lc.height = l.height;
-          lc.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(l.pixels), l.width, l.height), 0, 0);
-          ctx.globalAlpha = l.opacity;
-          ctx.drawImage(lc, l.x, l.y);
-        }
         const flat = createSolidLayer('Background', d.width, d.height, 'transparent');
-        flat.pixels = ctx.getImageData(0, 0, d.width, d.height).data;
+        flat.pixels = renderDocumentPixels({ ...d, channelVisibility: { r: true, g: true, b: true } });
         return { ...d, layers: [flat], activeLayerId: flat.id };
       }),
     }));
@@ -723,6 +819,287 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       ),
     })),
 
+  // ---------------------------------------------------------------------------------------------
+  // Layer tree: groups, ordering, clipping
+  // ---------------------------------------------------------------------------------------------
+
+  setLayerCollapsed: (id, collapsed) =>
+    set((s) => ({
+      documents: s.documents.map((d) =>
+        d.id === s.activeDocId ? { ...d, layers: d.layers.map((l) => (l.id === id ? { ...l, collapsed } : l)) } : d
+      ),
+    })),
+
+  addGroup: () => {
+    set((s) => ({
+      documents: s.documents.map((d) => {
+        if (d.id !== s.activeDocId) return d;
+        const n = d.layers.filter((l) => l.kind === 'group').length + 1;
+        const g = createGroupLayer(`Group ${n}`);
+        return { ...d, layers: insertAbove(d.layers, d.activeLayerId, g), activeLayerId: g.id };
+      }),
+    }));
+    get().pushHistory('New Group');
+  },
+
+  groupActiveLayer: () => {
+    let ok = false;
+    set((s) => ({
+      documents: s.documents.map((d) => {
+        if (d.id !== s.activeDocId) return d;
+        const r = groupLayer(d.layers, d.activeLayerId);
+        if (!r) return d;
+        ok = true;
+        return { ...d, layers: r.layers, activeLayerId: r.groupId };
+      }),
+    }));
+    if (ok) get().pushHistory('Group Layers');
+  },
+
+  ungroupActiveGroup: () => {
+    let ok = false;
+    set((s) => ({
+      documents: s.documents.map((d) => {
+        if (d.id !== s.activeDocId) return d;
+        const r = ungroupLayer(d.layers, d.activeLayerId);
+        if (!r) return d;
+        ok = true;
+        return { ...d, layers: r.layers, activeLayerId: r.childIds[r.childIds.length - 1] ?? r.layers[r.layers.length - 1]?.id ?? '' };
+      }),
+    }));
+    if (ok) get().pushHistory('Ungroup Layers');
+  },
+
+  /** Flatten the active group (with everything inside it) into one raster layer. */
+  mergeGroupActive: () => {
+    let ok = false;
+    set((s) => ({
+      documents: s.documents.map((d) => {
+        if (d.id !== s.activeDocId) return d;
+        const g = activeOf(d);
+        if (!g || g.kind !== 'group') return d;
+        const ids = getDescendantIds(d.layers, g.id);
+        ids.add(g.id);
+        const raster: LayerNode = {
+          ...createSolidLayer(g.name, d.width, d.height, 'transparent'),
+          parentId: parentOf(g),
+          blendMode: g.blendMode === 'pass-through' ? 'normal' : g.blendMode,
+          clipToBelow: g.clipToBelow,
+        };
+        raster.pixels = renderLayerSubset(d, ids);
+        ok = true;
+        const layers: LayerNode[] = [];
+        for (const l of d.layers) {
+          if (l.id === g.id) layers.push(raster);
+          else if (!ids.has(l.id)) layers.push(l);
+        }
+        return { ...d, layers, activeLayerId: raster.id };
+      }),
+    }));
+    if (ok) get().pushHistory('Merge Group');
+  },
+
+  moveLayerTo: (id, target) => {
+    let ok = false;
+    set((s) => ({
+      documents: s.documents.map((d) => {
+        if (d.id !== s.activeDocId) return d;
+        const next = moveLayer(d.layers, id, target);
+        if (!next) return d;
+        ok = true;
+        return { ...d, layers: next };
+      }),
+    }));
+    if (ok) get().pushHistory('Reorder Layers');
+  },
+
+  stepActiveLayer: (dir) => {
+    let ok = false;
+    set((s) => ({
+      documents: s.documents.map((d) => {
+        if (d.id !== s.activeDocId) return d;
+        const next = stepLayer(d.layers, d.activeLayerId, dir);
+        if (next === d.layers) return d;
+        ok = true;
+        return { ...d, layers: next };
+      }),
+    }));
+    if (ok) get().pushHistory(dir === 'up' ? 'Bring Forward' : 'Send Backward');
+  },
+
+  translateLayerBy: (id, dx, dy) =>
+    set((s) => ({
+      documents: s.documents.map((d) => (d.id === s.activeDocId ? { ...d, layers: translateLayer(d.layers, id, dx, dy) } : d)),
+    })),
+
+  toggleClippingMask: () => {
+    let label = '';
+    set((s) => ({
+      documents: s.documents.map((d) => {
+        if (d.id !== s.activeDocId) return d;
+        const l = activeOf(d);
+        if (!l) return d;
+        const next = setClipToBelow(d.layers, l.id, !l.clipToBelow);
+        if (next === d.layers) return d;
+        label = l.clipToBelow ? 'Release Clipping Mask' : 'Create Clipping Mask';
+        return { ...d, layers: next };
+      }),
+    }));
+    if (label) get().pushHistory(label);
+    else set({ statusText: 'Clipping masks need a layer below to clip to' });
+  },
+
+  // ---------------------------------------------------------------------------------------------
+  // Adjustment layers
+  // ---------------------------------------------------------------------------------------------
+
+  addAdjustmentLayer: (type) => {
+    set((s) => ({
+      documents: s.documents.map((d) => {
+        if (d.id !== s.activeDocId) return d;
+        const layer = createAdjustmentLayer(ADJUSTMENT_LABELS[type], defaultAdjustment(type));
+        if (d.selectionMask) {
+          layer.mask = new Uint8ClampedArray(d.selectionMask); // active selection becomes the layer mask
+          layer.maskEnabled = true;
+        }
+        return { ...d, layers: insertAbove(d.layers, d.activeLayerId, layer), activeLayerId: layer.id };
+      }),
+      midTab: 'properties',
+      showRightDock: true,
+    }));
+    get().pushHistory(`New ${ADJUSTMENT_LABELS[type]} Layer`);
+  },
+
+  updateAdjustment: (layerId, spec) =>
+    set((s) => ({
+      documents: s.documents.map((d) =>
+        d.id === s.activeDocId
+          ? { ...d, layers: d.layers.map((l) => (l.id === layerId && l.kind === 'adjustment' ? { ...l, adjustment: spec } : l)) }
+          : d
+      ),
+    })),
+
+  // ---------------------------------------------------------------------------------------------
+  // Smart objects
+  // ---------------------------------------------------------------------------------------------
+
+  convertToSmartObject: () => {
+    let ok = false;
+    set((s) => ({
+      documents: s.documents.map((d) => {
+        if (d.id !== s.activeDocId) return d;
+        const l = activeOf(d);
+        if (!l || !isPaintable(l)) return d;
+        ok = true;
+        return { ...d, layers: d.layers.map((x) => (x.id === l.id ? convertLayerToSmartObject(x) : x)) };
+      }),
+    }));
+    if (ok) get().pushHistory('Convert to Smart Object');
+    else set({ statusText: 'Select a pixel or type layer to convert' });
+  },
+
+  addSmartFilter: (type) => {
+    const doc = get().getActiveDoc();
+    const l = doc ? activeOf(doc) : undefined;
+    if (!doc || !l || !hasPixels(l)) {
+      set({ statusText: 'Smart filters need a pixel layer' });
+      return;
+    }
+    if (l.kind !== 'smart-object') get().convertToSmartObject(); // PS: "Convert for Smart Filters"
+    set((s) => ({
+      documents: s.documents.map((d) => {
+        if (d.id !== s.activeDocId) return d;
+        return {
+          ...d,
+          layers: d.layers.map((x) =>
+            x.id === d.activeLayerId && x.kind === 'smart-object' && x.smartObject
+              ? refreshSmartObject({ ...x, smartObject: { ...x.smartObject, filters: [...x.smartObject.filters, createSmartFilter(type)] } })
+              : x
+          ),
+        };
+      }),
+    }));
+    get().pushHistory(`Smart Filter: ${SMART_FILTER_LABELS[type]}`);
+  },
+
+  updateSmartFilter: (layerId, filterId, patch) =>
+    set((s) => ({
+      documents: s.documents.map((d) =>
+        d.id !== s.activeDocId
+          ? d
+          : {
+              ...d,
+              layers: d.layers.map((x) => {
+                if (x.id !== layerId || x.kind !== 'smart-object' || !x.smartObject) return x;
+                const filters = x.smartObject.filters.map((f) =>
+                  f.id === filterId ? { ...f, enabled: patch.enabled ?? f.enabled, spec: patch.spec ?? f.spec } : f
+                );
+                return refreshSmartObject({ ...x, smartObject: { ...x.smartObject, filters } });
+              }),
+            }
+      ),
+    })),
+
+  removeSmartFilter: (layerId, filterId) => {
+    set((s) => ({
+      documents: s.documents.map((d) =>
+        d.id !== s.activeDocId
+          ? d
+          : {
+              ...d,
+              layers: d.layers.map((x) =>
+                x.id === layerId && x.kind === 'smart-object' && x.smartObject
+                  ? refreshSmartObject({ ...x, smartObject: { ...x.smartObject, filters: x.smartObject.filters.filter((f) => f.id !== filterId) } })
+                  : x
+              ),
+            }
+      ),
+    }));
+    get().pushHistory('Delete Smart Filter');
+  },
+
+  // ---------------------------------------------------------------------------------------------
+  // Vector masks
+  // ---------------------------------------------------------------------------------------------
+
+  addVectorMaskFromActivePath: () => {
+    let ok = false;
+    set((s) => ({
+      documents: s.documents.map((d) => {
+        if (d.id !== s.activeDocId) return d;
+        const path = d.paths.find((p) => p.id === d.activePathId);
+        if (!path || path.points.length < 3) return d;
+        ok = true;
+        return {
+          ...d,
+          layers: d.layers.map((l) =>
+            l.id === d.activeLayerId
+              ? { ...l, vectorMask: { points: path.points.map((p) => ({ ...p })), enabled: true, invert: false } }
+              : l
+          ),
+        };
+      }),
+    }));
+    if (ok) get().pushHistory('Add Vector Mask');
+    else set({ statusText: 'Draw a closed path with the Pen tool (3+ points) first' });
+  },
+
+  toggleVectorMask: () => {
+    set((s) => ({
+      documents: s.documents.map((d) =>
+        d.id === s.activeDocId
+          ? {
+              ...d,
+              layers: d.layers.map((l) =>
+                l.id === d.activeLayerId && l.vectorMask ? { ...l, vectorMask: { ...l.vectorMask, enabled: !l.vectorMask.enabled } } : l
+              ),
+            }
+          : d
+      ),
+    }));
+    get().pushHistory('Toggle Vector Mask');
+  },
+
   setChannelVisibility: (ch, visible) =>
     set((s) => ({
       documents: s.documents.map((d) =>
@@ -747,7 +1124,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   selectSubject: () => {
     const doc = get().getActiveDoc();
     const layer = doc?.layers.find((l) => l.id === doc.activeLayerId);
-    if (!doc || !layer) return;
+    if (!doc || !layer || !hasPixels(layer)) return;
     const mask = selectSubjectAuto(layer.pixels, doc.width, doc.height);
     get().setSelectionMask(mask, computeSelectionBounds(mask, doc.width, doc.height));
     set({ statusText: 'Selected Subject' });
@@ -756,7 +1133,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   removeBackground: () => {
     const doc = get().getActiveDoc();
     const layer = doc?.layers.find((l) => l.id === doc.activeLayerId);
-    if (!doc || !layer) return;
+    if (!doc || !layer || !hasPixels(layer)) return;
     const mask = selectSubjectAuto(layer.pixels, doc.width, doc.height);
     set((s) => ({
       documents: s.documents.map((d) =>
@@ -783,7 +1160,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const doc = get().getActiveDoc();
     if (!doc || !doc.selectionMask) return;
     const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
-    if (!layer || layer.locked) return;
+    if (!layer || layer.locked || !isPaintable(layer)) return;
     const out = new Uint8ClampedArray(layer.pixels);
     const bgRgba = hexToRgba(get().bgColor);
     const isBg = layer.name === 'Background';
@@ -806,7 +1183,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const doc = get().getActiveDoc();
     if (!doc) return;
     const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
-    if (!layer || layer.locked) return;
+    if (!layer || layer.locked || !isPaintable(layer)) return;
     const rgba: [number, number, number, number] =
       fillWith === 'fg'
         ? hexToRgba(get().fgColor)
@@ -834,7 +1211,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const doc = get().getActiveDoc();
     if (!doc) return;
     const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
-    if (!layer) return;
+    if (!layer || !hasPixels(layer)) return;
     const copied = new Uint8ClampedArray(layer.pixels);
     if (doc.selectionMask) {
       for (let i = 0; i < doc.selectionMask.length; i++) {
@@ -873,6 +1250,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const doc = get().getActiveDoc();
     const layer = doc?.layers.find((l) => l.id === doc.activeLayerId);
     if (!layer) return;
+    if (!hasPixels(layer)) {
+      set({ statusText: 'Free Transform needs a pixel, type or smart object layer' });
+      return;
+    }
     set({
       isFreeTransforming: true,
       transformDraft: {
@@ -915,26 +1296,30 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       cropDraft: null,
       documents: s.documents.map((d) => {
         if (d.id !== s.activeDocId) return d;
-        const layers = d.layers.map((l) => {
-          const canvas = document.createElement('canvas');
-          canvas.width = d.width;
-          canvas.height = d.height;
-          canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(l.pixels), l.width, l.height), l.x, l.y);
-          const cropped = canvas.getContext('2d')!.getImageData(cx, cy, cw, ch).data;
+        const hdr = d.colorMode === 'RGB/32 HDR';
+        const layers = d.layers.map((l): LayerNode => {
+          const masks = cropLayerMasks(l, d.width, d.height, cx, cy, cw, ch);
+          if (!hasPixels(l)) return { ...l, ...masks }; // groups / adjustment layers
+          // Smart objects stay non-destructive: keep the source, just move the layer under the new canvas.
+          if (l.kind === 'smart-object') return { ...l, ...masks, x: l.x - cx, y: l.y - cy };
+          const pixels = cropRgba(bakeLayerPixels(d, l), d.width, d.height, cx, cy, cw, ch);
           return {
             ...l,
+            ...masks,
             x: 0,
             y: 0,
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
             width: cw,
             height: ch,
-            pixels: cropped,
-            mask: undefined,
-            textProps: l.textProps
-              ? { ...l.textProps, anchorX: l.textProps.anchorX - cx, anchorY: l.textProps.anchorY - cy }
-              : undefined,
+            pixels,
+            hdrPixels: hdr ? rgba8ToFloat32(pixels) : undefined,
+            textProps: l.textProps ? { ...l.textProps, anchorX: l.textProps.anchorX - cx, anchorY: l.textProps.anchorY - cy } : undefined,
           };
         });
-        return { ...d, width: cw, height: ch, layers, selectionMask: null, selectionBounds: null };
+        const paths = d.paths.map((p) => ({ ...p, points: translatePoints(p.points, -cx, -cy) }));
+        return { ...d, width: cw, height: ch, layers, paths, selectionMask: null, selectionBounds: null };
       }),
       statusText: `Cropped to ${cw}×${ch}px`,
     }));
@@ -972,7 +1357,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const doc = get().getActiveDoc();
     const layer = doc?.layers.find((l) => l.id === doc.activeLayerId);
     const pathObj = doc?.paths.find((p) => p.id === doc.activePathId);
-    if (!doc || !layer || !pathObj || pathObj.points.length < 2) return;
+    if (!doc || !layer || !isPaintable(layer) || !pathObj || pathObj.points.length < 2) return;
     const c = document.createElement('canvas');
     c.width = doc.width;
     c.height = doc.height;
@@ -1024,6 +1409,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       documents: s.documents.map((d) => {
         if (d.id !== s.activeDocId) return d;
         const layers = d.layers.map((l) => {
+          if (!hasPixels(l)) return l;
           if (mode === 'RGB/32 HDR') return { ...l, hdrPixels: l.hdrPixels ?? rgba8ToFloat32(l.pixels) };
           if (mode === 'Lab/8') return { ...l, pixels: applyLabChannelShift(l.pixels, 0, 1, 1) };
           return l;
@@ -1042,20 +1428,50 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       documents: s.documents.map((d) => {
         if (d.id !== s.activeDocId) return d;
-        const layers = d.layers.map((l) => {
+        const rx = w / d.width;
+        const ry = h / d.height;
+        const hdr = d.colorMode === 'RGB/32 HDR';
+        const layers = d.layers.map((l): LayerNode => {
+          const masks = resizeLayerMasks(l, d.width, d.height, w, h);
+          if (!hasPixels(l)) return { ...l, ...masks };
+          if (l.kind === 'smart-object') {
+            // Non-destructive: scale the transform about the layer center, resample from the source later.
+            return {
+              ...l,
+              ...masks,
+              x: (l.x + l.width / 2) * rx - l.width / 2,
+              y: (l.y + l.height / 2) * ry - l.height / 2,
+              scaleX: l.scaleX * rx,
+              scaleY: l.scaleY * ry,
+            };
+          }
           const srcC = document.createElement('canvas');
-          srcC.width = l.width;
-          srcC.height = l.height;
-          srcC.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(l.pixels), l.width, l.height), 0, 0);
+          srcC.width = d.width;
+          srcC.height = d.height;
+          srcC.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(bakeLayerPixels(d, l)), d.width, d.height), 0, 0);
           const dstC = document.createElement('canvas');
           dstC.width = w;
           dstC.height = h;
           const ctx = dstC.getContext('2d')!;
           ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(srcC, 0, 0, w, h);
-          return { ...l, x: 0, y: 0, width: w, height: h, pixels: ctx.getImageData(0, 0, w, h).data, mask: undefined };
+          const pixels = ctx.getImageData(0, 0, w, h).data;
+          return {
+            ...l,
+            ...masks,
+            x: 0,
+            y: 0,
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            width: w,
+            height: h,
+            pixels,
+            hdrPixels: hdr ? rgba8ToFloat32(pixels) : undefined,
+          };
         });
-        return { ...d, width: w, height: h, layers, selectionMask: null, selectionBounds: null };
+        const paths = d.paths.map((p) => ({ ...p, points: scalePoints(p.points, rx, ry) }));
+        return { ...d, width: w, height: h, layers, paths, selectionMask: null, selectionBounds: null };
       }),
     }));
     get().pushHistory(`Image Size ${w}×${h}`);
