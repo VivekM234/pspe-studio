@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Home, Minus, Square, X, Layers, Camera, Download, Sparkles, Box, Film } from 'lucide-react';
+import { Home, Layers, Minus, Square, X } from 'lucide-react';
 import { useEditorStore } from '../store/useEditorStore';
 
 interface MenuItem {
@@ -26,6 +26,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
   const saveCurrentWorkspace = useEditorStore((s) => s.saveCurrentWorkspace);
   const showTimeline = useEditorStore((s) => s.showTimeline);
   const setShowTimeline = useEditorStore((s) => s.setShowTimeline);
+  const showRulers = useEditorStore((s) => s.showRulers);
+  const setShowRulers = useEditorStore((s) => s.setShowRulers);
+  const showGrid = useEditorStore((s) => s.showGrid);
+  const setShowGrid = useEditorStore((s) => s.setShowGrid);
 
   useEffect(() => {
     window.desktopAPI?.isMaximized().then(setIsMaximized);
@@ -52,8 +56,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
       { label: 'Save As...', shortcut: 'Ctrl+Shift+S', action: () => onAction('file:save-as') },
       { label: 'Export As (1x/2x/3x)...', shortcut: 'Ctrl+Alt+Shift+W', action: () => onAction('file:export-as') },
       { separator: true },
-      { label: 'Automate: Batch Image Processor...', action: () => onAction('file:batch') },
-      { label: 'Take Local PSD Snapshot', action: () => onAction('file:snapshot') },
+      { label: 'Automate → Batch Image Processor...', action: () => onAction('file:batch') },
+      { label: 'Save Local PSD Snapshot', action: () => onAction('file:snapshot') },
       { separator: true },
       { label: 'Exit', shortcut: 'Alt+F4', action: () => window.desktopAPI?.close() },
     ],
@@ -61,70 +65,127 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
       { label: 'Undo', shortcut: 'Ctrl+Z', action: () => onAction('edit:undo') },
       { label: 'Redo', shortcut: 'Ctrl+Shift+Z', action: () => onAction('edit:redo') },
       { separator: true },
-      { label: 'Content-Aware Fill Workspace...', action: () => onAction('edit:content-aware') },
-      { label: 'Generative Fill / Expand...', action: () => onAction('edit:generative-fill') },
+      { label: 'Copy', shortcut: 'Ctrl+C', action: () => onAction('edit:copy') },
+      { label: 'Paste', shortcut: 'Ctrl+V', action: () => onAction('edit:paste') },
+      { label: 'Clear Selection', shortcut: 'Del', action: () => onAction('edit:clear') },
+      { separator: true },
+      { label: 'Fill...', shortcut: 'Shift+F5', action: () => onAction('edit:fill') },
+      { label: 'Content-Aware Fill...', action: () => onAction('edit:content-aware') },
+      { label: 'Generative Fill...', action: () => onAction('edit:generative-fill') },
+      { label: 'Free Transform', shortcut: 'Ctrl+T', action: () => onAction('edit:transform') },
+      { separator: true },
       { label: 'Sky Replacement...', action: () => onAction('edit:sky-replacement') },
     ],
     Image: [
-      { label: 'Mode: 8-Bit RGB', action: () => onAction('mode:rgb8') },
-      { label: 'Mode: 16-Bit RGB', action: () => onAction('mode:rgb16') },
-      { label: 'Mode: 32-Bit HDR Float', action: () => onAction('mode:rgb32') },
-      { label: 'Mode: CIE Lab Color', action: () => onAction('mode:lab') },
+      { label: 'Mode: RGB Color (8-bit)', action: () => onAction('mode:rgb8') },
+      { label: 'Mode: RGB Color (16-bit)', action: () => onAction('mode:rgb16') },
+      { label: 'Mode: RGB Color (32-bit HDR)', action: () => onAction('mode:rgb32') },
+      { label: 'Mode: Lab Color (8-bit)', action: () => onAction('mode:lab') },
       { separator: true },
-      { label: 'Resize 50%', action: () => onAction('image:half') },
+      { label: 'Adjust → Brightness/Contrast...', action: () => onAction('adj:brightness-contrast') },
+      { label: 'Adjust → Levels...', shortcut: 'Ctrl+L', action: () => onAction('adj:levels') },
+      { label: 'Adjust → Curves...', shortcut: 'Ctrl+M', action: () => onAction('adj:curves') },
+      { label: 'Adjust → Hue/Saturation...', shortcut: 'Ctrl+U', action: () => onAction('adj:hue-saturation') },
+      { label: 'Adjust → Color Balance...', shortcut: 'Ctrl+B', action: () => onAction('adj:color-balance') },
+      { label: 'Adjust → Invert', shortcut: 'Ctrl+I', action: () => onAction('adj:invert') },
+      { label: 'Adjust → Desaturate', shortcut: 'Ctrl+Shift+U', action: () => onAction('adj:desaturate') },
+      { label: 'Adjust → Threshold...', action: () => onAction('adj:threshold') },
+      { label: 'Adjust → Posterize...', action: () => onAction('adj:posterize') },
+      { separator: true },
+      { label: 'Image Size...', shortcut: 'Ctrl+Alt+I', action: () => onAction('image:size') },
     ],
     Layer: [
       { label: 'New Layer', shortcut: 'Ctrl+Shift+N', action: () => onAction('layer:new') },
+      { label: 'Duplicate Layer', action: () => onAction('layer:duplicate') },
+      { label: 'Layer via Copy', shortcut: 'Ctrl+J', action: () => onAction('layer:via-copy') },
+      { label: 'Delete Layer', action: () => onAction('layer:delete') },
+      { separator: true },
+      { label: 'Layer Style (fx)...', action: () => onAction('layer:fx') },
       { label: 'Add Layer Mask', action: () => onAction('layer:mask') },
       { label: 'New Dodge & Burn (50% Gray)', action: () => onAction('layer:dodge-burn') },
       { separator: true },
-      { label: 'Duplicate Layer', action: () => onAction('layer:duplicate') },
-      { label: 'Merge Down', action: () => onAction('layer:merge-down') },
+      { label: 'Merge Down', shortcut: 'Ctrl+E', action: () => onAction('layer:merge-down') },
       { label: 'Flatten Image', action: () => onAction('layer:flatten') },
     ],
+    Type: [
+      { label: 'Add Type Layer', action: () => onAction('type:add') },
+      { label: 'Variable Fonts & Glyphs Panel', action: () => onAction('window:type') },
+      { label: 'Rasterize Type Layer', action: () => onAction('type:rasterize') },
+    ],
     Select: [
+      { label: 'All', shortcut: 'Ctrl+A', action: () => onAction('select:all') },
+      { label: 'Deselect', shortcut: 'Ctrl+D', action: () => onAction('select:deselect') },
+      { label: 'Inverse', shortcut: 'Ctrl+Shift+I', action: () => onAction('select:inverse') },
+      { separator: true },
       { label: 'Color Range...', action: () => onAction('select:color-range') },
       { label: 'Focus Area...', action: () => onAction('select:focus-area') },
       { label: 'Select and Mask (Refine Hair)...', action: () => onAction('select:refine') },
       { separator: true },
-      { label: 'Deselect', shortcut: 'Ctrl+D', action: () => onAction('select:deselect') },
+      { label: 'Modify → Feather (4px)', action: () => onAction('select:feather') },
+      { label: 'Modify → Expand (4px)', action: () => onAction('select:expand') },
+      { label: 'Modify → Contract (4px)', action: () => onAction('select:contract') },
     ],
     Filter: [
-      { label: 'Camera Raw Studio (WebGL2 + Masks)...', shortcut: 'Ctrl+Shift+A', action: () => onAction('filter:camera-raw') },
-      { label: 'Neural Filters (Skin / Colorize / Depth)...', action: () => onAction('filter:neural') },
-      { label: '3D LUT Studio (.cube)...', action: () => onAction('window:luts') },
+      { label: 'Camera Raw Filter...', shortcut: 'Ctrl+Shift+A', action: () => onAction('filter:camera-raw') },
+      { label: 'Liquify...', shortcut: 'Ctrl+Shift+X', action: () => onAction('filter:liquify') },
+      { label: 'Neural Filters...', action: () => onAction('filter:neural') },
+      { separator: true },
+      { label: 'Blur → Gaussian Blur...', action: () => onAction('flt:gaussian-blur') },
+      { label: 'Blur → Motion Blur...', action: () => onAction('flt:motion-blur') },
+      { label: 'Sharpen → Unsharp Mask...', action: () => onAction('flt:unsharp-mask') },
+      { label: 'Noise → Add Noise...', action: () => onAction('flt:add-noise') },
+      { label: 'Stylize → Emboss', action: () => onAction('flt:emboss') },
+      { label: 'Other → High Pass...', action: () => onAction('flt:high-pass') },
     ],
     '3D': [
       { label: '3D Design & Modeling Studio...', action: () => onAction('3d:studio') },
     ],
+    View: [
+      { label: 'Zoom In', shortcut: 'Ctrl++', action: () => onAction('view:zoom-in') },
+      { label: 'Zoom Out', shortcut: 'Ctrl+-', action: () => onAction('view:zoom-out') },
+      { label: '100%', shortcut: 'Ctrl+1', action: () => onAction('view:zoom-100') },
+      { label: 'Fit on Screen', shortcut: 'Ctrl+0', action: () => onAction('view:fit') },
+      { separator: true },
+      { label: showRulers ? '✓ Rulers' : 'Rulers', shortcut: 'Ctrl+R', action: () => setShowRulers(!showRulers) },
+      { label: showGrid ? '✓ Pixel Grid' : 'Pixel Grid', action: () => setShowGrid(!showGrid) },
+    ],
+    Plugins: [
+      { label: 'Plugin & Extension Manager...', action: () => onAction('window:plugins') },
+    ],
     Window: [
       { label: 'Home Screen', action: () => setShowHome(!showHome) },
-      { label: showTimeline ? 'Hide Timeline (Animation)' : 'Show Timeline (Animation)', action: () => setShowTimeline(!showTimeline) },
+      { label: showTimeline ? '✓ Timeline' : 'Timeline', action: () => setShowTimeline(!showTimeline) },
       { separator: true },
-      { label: 'Layers', action: () => onAction('window:layers') },
-      { label: 'Brush Settings & Dynamics', action: () => onAction('window:brush') },
-      { label: 'Type, Variable Fonts & Glyphs', action: () => onAction('window:type') },
-      { label: 'History & History Brush', action: () => onAction('window:history') },
-      { label: 'Actions Recorder', action: () => onAction('window:actions') },
-      { label: '3D LUT Studio', action: () => onAction('window:luts') },
-      { label: 'Asset Library', action: () => onAction('window:assets') },
-      { label: 'Local PSD Snapshots', action: () => onAction('window:snapshots') },
+      { label: 'Color & Swatches', action: () => onAction('top:color') },
+      { label: 'Properties', action: () => onAction('top:properties') },
+      { label: 'Adjustments', action: () => onAction('top:adjustments') },
+      { label: 'Brush Settings', action: () => onAction('top:brush-settings') },
+      { label: 'Layers', action: () => onAction('bottom:layers') },
+      { label: 'Channels', action: () => onAction('bottom:channels') },
+      { label: 'Paths', action: () => onAction('bottom:paths') },
       { separator: true },
-      { label: 'Desktop Plugins & Extensions...', action: () => onAction('window:plugins') },
-      { label: 'Save Custom Workspace...', action: () => saveCurrentWorkspace(`Custom-${savedWorkspaces.length + 1}`) },
+      { label: 'History', action: () => onAction('drawer:history') },
+      { label: 'Actions', action: () => onAction('drawer:actions') },
+      { label: 'Character & Glyphs', action: () => onAction('drawer:type-glyphs') },
+      { label: '3D LUT Studio', action: () => onAction('drawer:luts') },
+      { label: 'Asset Library', action: () => onAction('drawer:assets') },
+      { label: 'Snapshots', action: () => onAction('drawer:snapshots') },
+      { label: 'Info Readout', action: () => onAction('drawer:info') },
+      { separator: true },
+      { label: 'Save Workspace Layout...', action: () => saveCurrentWorkspace(`Custom-${savedWorkspaces.length + 1}`) },
     ],
   };
 
   return (
     <header className="ps-titlebar">
       <div className="ps-titlebar-left" ref={menuRef}>
-        <div className="ps-badge" title="PsPe Studio 2.0">Ps</div>
+        <div className="ps-badge" title="PsPe Studio">Ps</div>
         <button
           className={`ps-icon-btn ${showHome ? 'active' : ''}`}
           onClick={() => setShowHome(!showHome)}
-          title="Toggle Home Screen"
+          title="Home"
         >
-          <Home size={14} />
+          <Home size={13} />
         </button>
 
         <nav className="ps-menubar">
@@ -161,22 +222,14 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
             </div>
           ))}
         </nav>
-
-        <div style={{ width: 1, height: 16, background: 'var(--ps-border-subtle)', margin: '0 4px' }} />
-
-        <button className="ps-icon-btn" onClick={() => onAction('filter:camera-raw')}><Camera size={13} /> Camera Raw</button>
-        <button className="ps-icon-btn" onClick={() => onAction('filter:neural')}><Sparkles size={13} /> Neural</button>
-        <button className="ps-icon-btn" onClick={() => onAction('3d:studio')}><Box size={13} /> 3D</button>
-        <button className="ps-icon-btn" onClick={() => setShowTimeline(!showTimeline)}><Film size={13} /> Timeline</button>
-        <button className="ps-icon-btn" onClick={() => onAction('file:export-as')}><Download size={13} /> Export</button>
       </div>
 
       <div className="ps-titlebar-right">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginRight: 10 }}>
-          <Layers size={13} color="var(--ps-text-muted)" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginRight: 8 }}>
+          <Layers size={12} color="var(--ps-text-muted)" />
           <select
             className="ps-select"
-            style={{ padding: '2px 6px', fontSize: 11 }}
+            style={{ padding: '1px 5px', fontSize: 11, height: 20 }}
             value={workspaceName}
             onChange={(e) => applyWorkspace(e.target.value)}
           >
@@ -186,9 +239,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
           </select>
         </div>
 
-        <button className="ps-win-btn" onClick={() => window.desktopAPI?.minimize()} title="Minimize"><Minus size={13} /></button>
-        <button className="ps-win-btn" onClick={() => window.desktopAPI?.maximize()} title={isMaximized ? 'Restore' : 'Maximize'}><Square size={11} /></button>
-        <button className="ps-win-btn close" onClick={() => window.desktopAPI?.close()} title="Close"><X size={14} /></button>
+        <button className="ps-win-btn" onClick={() => window.desktopAPI?.minimize()} title="Minimize"><Minus size={12} /></button>
+        <button className="ps-win-btn" onClick={() => window.desktopAPI?.maximize()} title={isMaximized ? 'Restore' : 'Maximize'}><Square size={10} /></button>
+        <button className="ps-win-btn close" onClick={() => window.desktopAPI?.close()} title="Close"><X size={13} /></button>
       </div>
     </header>
   );

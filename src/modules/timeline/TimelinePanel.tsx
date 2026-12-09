@@ -69,9 +69,9 @@ export const TimelinePanel: React.FC = () => {
         flexDirection: 'column',
       }}
     >
-      <div className="ps-dock-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span>Timeline (Frame Animation &amp; Video)</span>
+      <div className="ps-dock-header" style={{ height: 28, padding: '0 8px', gap: 6, flexWrap: 'nowrap', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', overflow: 'hidden' }}>
+          <span style={{ fontSize: 10.5 }}>Timeline</span>
           <button
             className="ps-icon-btn"
             onClick={() => setTimelinePlaying(!timelinePlaying)}
@@ -86,16 +86,16 @@ export const TimelinePanel: React.FC = () => {
             <Copy size={12} />
           </button>
           <button className="ps-icon-btn" onClick={syncActiveLayerStateToFrame} title="Save Layer Positions/Visibility to Active Frame">
-            <RefreshCw size={12} /> Keyframe Layers
+            <RefreshCw size={12} /> Keyframe
           </button>
           <button className="ps-icon-btn" onClick={() => deleteTimelineFrame(activeFrameIndex)} title="Delete Frame">
             <Trash2 size={12} />
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <button className="ps-btn" style={{ padding: '2px 10px', fontSize: 11 }} disabled={exporting} onClick={handleExportWebm}>
-            <Film size={12} /> {exporting ? 'Rendering...' : 'Export Video (.webm)'}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, whiteSpace: 'nowrap' }}>
+          <button className="ps-btn" style={{ padding: '2px 8px', fontSize: 10.5 }} disabled={exporting} onClick={handleExportWebm}>
+            <Film size={11} /> {exporting ? 'Rendering...' : 'Export .webm'}
           </button>
           <button className="ps-icon-btn" onClick={() => setShowTimeline(false)}>
             <X size={13} />

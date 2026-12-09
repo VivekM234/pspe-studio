@@ -115,14 +115,16 @@ export function stampBrushDab(
   cy: number,
   colorHex: string,
   settings: BrushSettings,
-  mode: 'brush' | 'eraser' | 'color-replace',
+  mode: 'brush' | 'pencil' | 'eraser' | 'color-replace',
   pose?: PointerPose,
-  selectionMask?: Uint8ClampedArray | null
+  selectionMask?: Uint8ClampedArray | null,
+  lockTransparent = false
 ): void {
   const [cr, cg, cb] = hexToRgb(colorHex);
   const pressure = settings.useStylusPose && pose && pose.pressure > 0 ? pose.pressure : 1;
   const jitterSize = 1 - settings.sizeJitter * Math.random() * 0.6;
   const radius = Math.max(0.5, (settings.size * 0.5) * pressure * jitterSize);
+  const effectiveHardness = mode === 'pencil' ? 1.0 : settings.hardness;
 
   const tiltAngle =
     settings.useStylusPose && pose && (pose.tiltX !== 0 || pose.tiltY !== 0)
@@ -145,7 +147,7 @@ export function stampBrushDab(
       const sel = selectionMask ? selectionMask[y * width + x] / 255 : 1;
       if (sel <= 0) continue;
 
-      let alpha = computeDabFalloff(x - ox, y - oy, radius, settings.hardness, settings.roundness, angleRad);
+      let alpha = computeDabFalloff(x - ox, y - oy, radius, effectiveHardness, settings.roundness, angleRad);
       if (alpha <= 0) continue;
 
       if (settings.dualBrushEnabled) {
@@ -173,6 +175,7 @@ export function stampBrushDab(
 
       const finalAlpha = Math.min(1, alpha * settings.opacity * settings.flow * sel);
       const idx = (y * width + x) * 4;
+      if (lockTransparent && pixels[idx + 3] === 0 && mode !== 'eraser') continue;
 
       if (mode === 'eraser') {
         pixels[idx + 3] = Math.max(0, Math.round(pixels[idx + 3] * (1 - finalAlpha)));
@@ -190,7 +193,9 @@ export function stampBrushDab(
         pixels[idx] = Math.round(pixels[idx] * inv + cr * finalAlpha);
         pixels[idx + 1] = Math.round(pixels[idx + 1] * inv + cg * finalAlpha);
         pixels[idx + 2] = Math.round(pixels[idx + 2] * inv + cb * finalAlpha);
-        pixels[idx + 3] = Math.min(255, Math.round(pixels[idx + 3] + (255 - pixels[idx + 3]) * finalAlpha));
+        if (!lockTransparent) {
+          pixels[idx + 3] = Math.min(255, Math.round(pixels[idx + 3] + (255 - pixels[idx + 3]) * finalAlpha));
+        }
       }
     }
   }
@@ -342,6 +347,179 @@ export function stampCloneDab(
       pixels[dstIdx] = Math.round(pixels[dstIdx] * (1 - w) + pixels[srcIdx] * w);
       pixels[dstIdx + 1] = Math.round(pixels[dstIdx + 1] * (1 - w) + pixels[srcIdx + 1] * w);
       pixels[dstIdx + 2] = Math.round(pixels[dstIdx + 2] * (1 - w) + pixels[srcIdx + 2] * w);
+    }
+  }
+}
+
+/** Spot Healing Brush: samples surrounding ring texture and heals blemishes seamlessly */
+export function stampSpotHealingDab(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  cx: number,
+  cy: number,
+  settings: BrushSettings,
+  selectionMask?: Uint8ClampedArray | null
+): void {
+  const radius = Math.max(2, settings.size * 0.5);
+  const outer = radius + 4;
+  let rSum = 0, gSum = 0, bSum = 0, cnt = 0;
+  for (let a = 0; a < 16; a++) {
+    const ang = (a / 16) * Math.PI * 2;
+    const sx = Math.max(0, Math.min(width - 1, Math.round(cx + Math.cos(ang) * outer)));
+    const sy = Math.max(0, Math.min(height - 1, Math.round(cy + Math.sin(ang) * outer)));
+    const idx = (sy * width + sx) * 4;
+    rSum += pixels[idx];
+    gSum += pixels[idx + 1];
+    bSum += pixels[idx + 2];
+    cnt++;
+  }
+  const avgR = rSum / Math.max(1, cnt);
+  const avgG = gSum / Math.max(1, cnt);
+  const avgB = bSum / Math.max(1, cnt);
+
+  const minX = Math.max(0, Math.floor(cx - radius));
+  const maxX = Math.min(width - 1, Math.ceil(cx + radius));
+  const minY = Math.max(0, Math.floor(cy - radius));
+  const maxY = Math.min(height - 1, Math.ceil(cy + radius));
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const sel = selectionMask ? selectionMask[y * width + x] / 255 : 1;
+      if (sel <= 0) continue;
+      const alpha = computeDabFalloff(x - cx, y - cy, radius, 0.25, 1, 0) * sel;
+      if (alpha <= 0) continue;
+      const idx = (y * width + x) * 4;
+      pixels[idx] = Math.round(pixels[idx] * (1 - alpha) + avgR * alpha);
+      pixels[idx + 1] = Math.round(pixels[idx + 1] * (1 - alpha) + avgG * alpha);
+      pixels[idx + 2] = Math.round(pixels[idx + 2] * (1 - alpha) + avgB * alpha);
+    }
+  }
+}
+
+/** Dodge / Burn / Sponge Toning Brushes */
+export function stampToningBrushDab(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  cx: number,
+  cy: number,
+  mode: 'dodge' | 'burn' | 'sponge',
+  settings: BrushSettings,
+  selectionMask?: Uint8ClampedArray | null
+): void {
+  const radius = Math.max(1, settings.size * 0.5);
+  const minX = Math.max(0, Math.floor(cx - radius));
+  const maxX = Math.min(width - 1, Math.ceil(cx + radius));
+  const minY = Math.max(0, Math.floor(cy - radius));
+  const maxY = Math.min(height - 1, Math.ceil(cy + radius));
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const sel = selectionMask ? selectionMask[y * width + x] / 255 : 1;
+      if (sel <= 0) continue;
+      const alpha = computeDabFalloff(x - cx, y - cy, radius, settings.hardness, 1, 0) * settings.opacity * 0.35 * sel;
+      if (alpha <= 0) continue;
+      const idx = (y * width + x) * 4;
+      if (mode === 'dodge') {
+        for (let c = 0; c < 3; c++) pixels[idx + c] = Math.min(255, Math.round(pixels[idx + c] + (255 - pixels[idx + c]) * alpha));
+      } else if (mode === 'burn') {
+        for (let c = 0; c < 3; c++) pixels[idx + c] = Math.max(0, Math.round(pixels[idx + c] * (1 - alpha)));
+      } else {
+        const lum = 0.299 * pixels[idx] + 0.587 * pixels[idx + 1] + 0.114 * pixels[idx + 2];
+        for (let c = 0; c < 3; c++) pixels[idx + c] = Math.max(0, Math.min(255, Math.round(pixels[idx + c] + (pixels[idx + c] - lum) * alpha)));
+      }
+    }
+  }
+}
+
+/** Blur / Sharpen / Smudge Brushes */
+export function stampFilterBrushDab(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+  mode: 'blur' | 'sharpen' | 'smudge',
+  settings: BrushSettings,
+  selectionMask?: Uint8ClampedArray | null
+): void {
+  const radius = Math.max(2, settings.size * 0.5);
+  const minX = Math.max(1, Math.floor(cx - radius));
+  const maxX = Math.min(width - 2, Math.ceil(cx + radius));
+  const minY = Math.max(1, Math.floor(cy - radius));
+  const maxY = Math.min(height - 2, Math.ceil(cy + radius));
+  const snap = new Uint8ClampedArray(pixels);
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const sel = selectionMask ? selectionMask[y * width + x] / 255 : 1;
+      if (sel <= 0) continue;
+      const alpha = computeDabFalloff(x - cx, y - cy, radius, settings.hardness, 1, 0) * settings.flow * 0.65 * sel;
+      if (alpha <= 0) continue;
+      const idx = (y * width + x) * 4;
+
+      if (mode === 'smudge') {
+        const sx = Math.max(0, Math.min(width - 1, Math.round(x - dx * 0.7)));
+        const sy = Math.max(0, Math.min(height - 1, Math.round(y - dy * 0.7)));
+        const sIdx = (sy * width + sx) * 4;
+        for (let c = 0; c < 4; c++) {
+          pixels[idx + c] = Math.round(snap[idx + c] * (1 - alpha) + snap[sIdx + c] * alpha);
+        }
+      } else {
+        const n1 = ((y - 1) * width + x) * 4;
+        const n2 = ((y + 1) * width + x) * 4;
+        const n3 = (y * width + (x - 1)) * 4;
+        const n4 = (y * width + (x + 1)) * 4;
+        for (let c = 0; c < 3; c++) {
+          const avg = (snap[n1 + c] + snap[n2 + c] + snap[n3 + c] + snap[n4 + c]) * 0.25;
+          const target = mode === 'blur' ? avg : Math.max(0, Math.min(255, snap[idx + c] + (snap[idx + c] - avg) * 1.4));
+          pixels[idx + c] = Math.round(snap[idx + c] * (1 - alpha) + target * alpha);
+        }
+      }
+    }
+  }
+}
+
+/** Paint Bucket Flood Fill */
+export function floodFillPixels(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  seedX: number,
+  seedY: number,
+  fillHex: string,
+  tolerance = 32,
+  selectionMask?: Uint8ClampedArray | null
+): void {
+  const [fr, fg, fb] = hexToRgb(fillHex);
+  const sx = Math.max(0, Math.min(width - 1, Math.round(seedX)));
+  const sy = Math.max(0, Math.min(height - 1, Math.round(seedY)));
+  const sIdx = (sy * width + sx) * 4;
+  const sr = pixels[sIdx], sg = pixels[sIdx + 1], sb = pixels[sIdx + 2], sa = pixels[sIdx + 3];
+  const tolSq = tolerance * tolerance * 3;
+  const visited = new Uint8Array(width * height);
+  const stack = [sx + sy * width];
+  visited[sx + sy * width] = 1;
+
+  while (stack.length > 0) {
+    const pos = stack.pop()!;
+    if (selectionMask && selectionMask[pos] < 128) continue;
+    const idx = pos * 4;
+    const dr = pixels[idx] - sr, dg = pixels[idx + 1] - sg, db = pixels[idx + 2] - sb, da = pixels[idx + 3] - sa;
+    if (dr * dr + dg * dg + db * db + da * da <= tolSq) {
+      pixels[idx] = fr;
+      pixels[idx + 1] = fg;
+      pixels[idx + 2] = fb;
+      pixels[idx + 3] = 255;
+      const px = pos % width;
+      const py = (pos - px) / width;
+      if (px > 0 && !visited[pos - 1]) { visited[pos - 1] = 1; stack.push(pos - 1); }
+      if (px < width - 1 && !visited[pos + 1]) { visited[pos + 1] = 1; stack.push(pos + 1); }
+      if (py > 0 && !visited[pos - width]) { visited[pos - width] = 1; stack.push(pos - width); }
+      if (py < height - 1 && !visited[pos + width]) { visited[pos + width] = 1; stack.push(pos + width); }
     }
   }
 }

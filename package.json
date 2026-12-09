@@ -1,7 +1,7 @@
 {
   "name": "photoshop-pe-desktop",
-  "version": "2.0.0",
-  "description": "Standalone Photoshop-matched desktop photo editor with PSD layers, Mixer Brush, Lab/32-bit HDR, Camera Raw, Neural Filters, 3D Studio, and Timeline Animation",
+  "version": "3.0.0",
+  "description": "1:1 Photoshop-matched standalone desktop photo editor with PSD layers, Mixer/History/Dual Brushes, Lab/32-bit HDR, Camera Raw + Local Masks, Neural Filters, Content-Aware Fill, Sky Replacement, 3D Studio, and Timeline Animation",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",

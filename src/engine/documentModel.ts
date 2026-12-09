@@ -15,19 +15,50 @@ export type BlendMode =
   | 'hue'
   | 'color';
 
+export interface LayerEffects {
+  dropShadow?: {
+    enabled: boolean;
+    color: string;
+    opacity: number;
+    angle: number;
+    distance: number;
+    blur: number;
+  };
+  outerGlow?: {
+    enabled: boolean;
+    color: string;
+    opacity: number;
+    blur: number;
+  };
+  stroke?: {
+    enabled: boolean;
+    color: string;
+    size: number;
+    opacity: number;
+  };
+  colorOverlay?: {
+    enabled: boolean;
+    color: string;
+    opacity: number;
+  };
+}
+
 export interface TextLayerProps {
   text: string;
   fontFamily: string;
   fontSize: number;
   color: string;
-  weight: number;    // Variable font wght: 100..900
-  widthAxis: number; // Variable font wdth: 50..200
-  slantAxis: number; // Variable font slnt: -15..15
+  weight: number;
+  widthAxis: number;
+  slantAxis: number;
   letterSpacing: number;
+  align: 'left' | 'center' | 'right';
+  anchorX: number;
+  anchorY: number;
 }
 
 export interface ShapeLayerProps {
-  shapeType: 'rect' | 'ellipse' | 'line';
+  shapeType: 'rect' | 'rounded-rect' | 'ellipse' | 'line' | 'polygon';
   fill: string;
   stroke: string;
   strokeWidth: number;
@@ -36,21 +67,34 @@ export interface ShapeLayerProps {
 export interface LayerNode {
   id: string;
   name: string;
-  kind: 'raster' | 'text' | 'shape';
+  kind: 'raster' | 'text' | 'shape' | 'group';
   visible: boolean;
   locked: boolean;
+  lockTransparent: boolean;
   opacity: number; // 0..1
+  fillOpacity: number; // 0..1
   blendMode: BlendMode;
   x: number;
   y: number;
+  scaleX: number;
+  scaleY: number;
+  rotation: number; // degrees
   width: number;
   height: number;
-  pixels: Uint8ClampedArray; // width * height * 4
-  hdrPixels?: Float32Array;  // optional 32-bit float buffer
-  mask?: Uint8ClampedArray;  // optional width * height grayscale mask
+  pixels: Uint8ClampedArray;
+  hdrPixels?: Float32Array;
+  mask?: Uint8ClampedArray;
   maskEnabled?: boolean;
+  effects?: LayerEffects;
   textProps?: TextLayerProps;
   shapeProps?: ShapeLayerProps;
+}
+
+export interface VectorPath {
+  id: string;
+  name: string;
+  closed: boolean;
+  points: Array<{ x: number; y: number }>;
 }
 
 export interface TimelineFrame {
@@ -65,11 +109,7 @@ export interface HistorySnapshot {
   timestamp: number;
   width: number;
   height: number;
-  layers: Array<Omit<LayerNode, 'pixels' | 'mask' | 'hdrPixels'> & {
-    pixels: Uint8ClampedArray;
-    mask?: Uint8ClampedArray;
-    hdrPixels?: Float32Array;
-  }>;
+  layers: LayerNode[];
 }
 
 export interface PsDocument {
@@ -81,10 +121,13 @@ export interface PsDocument {
   dpi: number;
   colorMode: ColorMode;
   hdrExposureEV: number;
+  channelVisibility: { r: boolean; g: boolean; b: boolean };
   layers: LayerNode[];
   activeLayerId: string;
-  selectionMask: Uint8ClampedArray | null; // width * height (0..255)
+  selectionMask: Uint8ClampedArray | null;
   selectionBounds: { x: number; y: number; w: number; h: number } | null;
+  paths: VectorPath[];
+  activePathId: string | null;
   history: HistorySnapshot[];
   historyIndex: number;
   historyBrushIndex: number;
@@ -114,10 +157,15 @@ export function createSolidLayer(
     kind: 'raster',
     visible: true,
     locked: false,
+    lockTransparent: false,
     opacity: 1,
+    fillOpacity: 1,
     blendMode: 'normal',
     x: 0,
     y: 0,
+    scaleX: 1,
+    scaleY: 1,
+    rotation: 0,
     width,
     height,
     pixels,
@@ -130,6 +178,7 @@ export function cloneLayersForHistory(layers: LayerNode[]): LayerNode[] {
     pixels: new Uint8ClampedArray(l.pixels),
     mask: l.mask ? new Uint8ClampedArray(l.mask) : undefined,
     hdrPixels: l.hdrPixels ? new Float32Array(l.hdrPixels) : undefined,
+    effects: l.effects ? JSON.parse(JSON.stringify(l.effects)) : undefined,
     textProps: l.textProps ? { ...l.textProps } : undefined,
     shapeProps: l.shapeProps ? { ...l.shapeProps } : undefined,
   }));
@@ -163,10 +212,13 @@ export function createNewDocument(
     dpi,
     colorMode,
     hdrExposureEV: 0,
+    channelVisibility: { r: true, g: true, b: true },
     layers: initialLayers,
     activeLayerId: baseLayer.id,
     selectionMask: null,
     selectionBounds: null,
+    paths: [],
+    activePathId: null,
     history: [initialSnap],
     historyIndex: 0,
     historyBrushIndex: 0,
@@ -215,12 +267,13 @@ export function renderTextLayerPixels(layer: LayerNode): Uint8ClampedArray {
   const oblique = props.slantAxis !== 0 ? `oblique ${props.slantAxis}deg ` : '';
   ctx.font = `${oblique}${props.weight} ${props.fontSize}px "${props.fontFamily}", sans-serif`;
   ctx.textBaseline = 'top';
+  ctx.textAlign = props.align;
   if ('letterSpacing' in ctx) {
     (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${props.letterSpacing}px`;
   }
   const lines = props.text.split('\n');
   lines.forEach((line, idx) => {
-    ctx.fillText(line, 12, 12 + idx * props.fontSize * 1.25);
+    ctx.fillText(line, props.anchorX, props.anchorY + idx * props.fontSize * 1.25);
   });
   return ctx.getImageData(0, 0, c.width, c.height).data;
 }
@@ -239,13 +292,12 @@ export function compositeDocument(
   const scratch = document.createElement('canvas');
   const sCtx = scratch.getContext('2d')!;
 
-  // Bottom-to-top rendering (layers[0] is bottom, layers[last] is top)
   for (const layer of doc.layers) {
     const override = frameOverrides?.layerStates[layer.id];
     const visible = override ? override.visible : layer.visible;
     if (!visible) continue;
 
-    const opacity = override ? override.opacity : layer.opacity;
+    const opacity = (override ? override.opacity : layer.opacity) * (layer.fillOpacity ?? 1);
     const ox = override ? override.x : layer.x;
     const oy = override ? override.y : layer.y;
 
@@ -267,10 +319,65 @@ export function compositeDocument(
     }
     sCtx.putImageData(imgData, 0, 0);
 
+    // Optional Color Overlay effect inside scratch
+    if (layer.effects?.colorOverlay?.enabled) {
+      sCtx.save();
+      sCtx.globalCompositeOperation = 'source-atop';
+      sCtx.globalAlpha = layer.effects.colorOverlay.opacity;
+      sCtx.fillStyle = layer.effects.colorOverlay.color;
+      sCtx.fillRect(0, 0, scratch.width, scratch.height);
+      sCtx.restore();
+    }
+
     ctx.save();
     ctx.globalAlpha = opacity;
     ctx.globalCompositeOperation = mapBlendMode(layer.blendMode);
-    ctx.drawImage(scratch, ox, oy);
+
+    // Drop Shadow / Outer Glow
+    if (layer.effects?.dropShadow?.enabled) {
+      const ds = layer.effects.dropShadow;
+      const rad = (ds.angle * Math.PI) / 180;
+      ctx.shadowColor = ds.color;
+      ctx.shadowBlur = ds.blur;
+      ctx.shadowOffsetX = Math.cos(rad) * ds.distance;
+      ctx.shadowOffsetY = Math.sin(rad) * ds.distance;
+    } else if (layer.effects?.outerGlow?.enabled) {
+      const og = layer.effects.outerGlow;
+      ctx.shadowColor = og.color;
+      ctx.shadowBlur = og.blur;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+    }
+
+    const cx = ox + layer.width / 2;
+    const cy = oy + layer.height / 2;
+    ctx.translate(cx, cy);
+    if (layer.rotation) ctx.rotate((layer.rotation * Math.PI) / 180);
+    if (layer.scaleX !== 1 || layer.scaleY !== 1) ctx.scale(layer.scaleX, layer.scaleY);
+
+    if (layer.effects?.stroke?.enabled) {
+      const st = layer.effects.stroke;
+      ctx.save();
+      ctx.shadowColor = st.color;
+      ctx.shadowBlur = st.size;
+      ctx.drawImage(scratch, -layer.width / 2, -layer.height / 2);
+      ctx.restore();
+    }
+
+    ctx.drawImage(scratch, -layer.width / 2, -layer.height / 2);
     ctx.restore();
+  }
+
+  // Apply Photoshop Channels solo/visibility filter (R/G/B toggles)
+  const cv = doc.channelVisibility;
+  if (!cv.r || !cv.g || !cv.b) {
+    const img = ctx.getImageData(0, 0, doc.width, doc.height);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (!cv.r) d[i] = 0;
+      if (!cv.g) d[i + 1] = 0;
+      if (!cv.b) d[i + 2] = 0;
+    }
+    ctx.putImageData(img, 0, 0);
   }
 }

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Brush, CircleDot, Play, Plus, Square, Trash2 } from 'lucide-react';
+import { srgbToLab } from '../engine/colorSpace';
 import { useEditorStore } from '../store/useEditorStore';
 
 const GLYPHS = [
@@ -93,14 +94,13 @@ export const BrushSettingsPanel: React.FC = () => {
 export const TypeGlyphsPanel: React.FC = () => {
   const doc = useEditorStore((s) => s.getActiveDoc());
   const activeLayer = doc?.layers.find((l) => l.id === doc.activeLayerId);
-  const addTextLayer = useEditorStore((s) => s.addTextLayer);
   const updateActiveTextProps = useEditorStore((s) => s.updateActiveTextProps);
 
   if (!activeLayer?.textProps) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ color: 'var(--ps-text-muted)' }}>Select or create a Text layer to edit Variable Font axes &amp; Glyphs.</div>
-        <button className="ps-btn primary" onClick={() => addTextLayer('Variable Type')}>
+        <button className="ps-btn primary" onClick={() => doc && useEditorStore.getState().addTextLayerAt('Variable Type', doc.width * 0.25, doc.height * 0.4)}>
           Create Variable Type Layer
         </button>
       </div>
@@ -267,6 +267,31 @@ export const ActionsPanel: React.FC<{ onPlayAction: (actionId: string) => void }
           <Plus size={12} /> Click Record, run filters or adjustments, then Stop to save an Action.
         </div>
       )}
+    </div>
+  );
+};
+
+export const InfoPanel: React.FC = () => {
+  const c = useEditorStore((s) => s.cursorInfo);
+  const doc = useEditorStore((s) => s.getActiveDoc());
+  const [L, a, b] = srgbToLab(c.r, c.g, c.b);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontFamily: 'monospace', fontSize: 11 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, background: '#363636', padding: 8, borderRadius: 4 }}>
+        <div>R: {c.r}</div>
+        <div>L*: {Math.round(L)}</div>
+        <div>G: {c.g}</div>
+        <div>a*: {Math.round(a)}</div>
+        <div>B: {c.b}</div>
+        <div>b*: {Math.round(b)}</div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, background: '#363636', padding: 8, borderRadius: 4 }}>
+        <div>X: {c.x} px</div>
+        <div>Y: {c.y} px</div>
+        <div>W: {doc?.width ?? 0}</div>
+        <div>H: {doc?.height ?? 0}</div>
+      </div>
     </div>
   );
 };

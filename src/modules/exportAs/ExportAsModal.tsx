@@ -20,21 +20,36 @@ export const ExportAsModal: React.FC<ExportAsModalProps> = ({ doc, onClose }) =>
   };
 
   const handleExport = async () => {
-    if (scales.length === 0 || !window.desktopAPI) return;
-    const folder = await window.desktopAPI.selectFolder();
-    if (!folder) return;
-
+    if (scales.length === 0) return;
     setExporting(true);
     try {
       const baseName = doc.name.replace(/\.[^.]+$/, '');
-      for (const s of scales) {
-        const w = Math.round(doc.width * s);
-        const h = Math.round(doc.height * s);
-        const buf = await encodeDocumentToBuffer(doc, format, quality / 100, w, h);
-        const suffix = s === 1 ? '' : `@${s}x`;
-        await window.desktopAPI.writeBuffer(`${folder}\\${baseName}${suffix}.${format}`, buf);
+      if (window.desktopAPI) {
+        const folder = await window.desktopAPI.selectFolder();
+        if (!folder) return;
+        for (const s of scales) {
+          const w = Math.round(doc.width * s);
+          const h = Math.round(doc.height * s);
+          const buf = await encodeDocumentToBuffer(doc, format, quality / 100, w, h);
+          const suffix = s === 1 ? '' : `@${s}x`;
+          await window.desktopAPI.writeBuffer(`${folder}\\${baseName}${suffix}.${format}`, buf);
+        }
+        setStatus(`Exported ${scales.length} file(s) to ${folder}`);
+      } else {
+        // Browser download fallback
+        for (const s of scales) {
+          const w = Math.round(doc.width * s);
+          const h = Math.round(doc.height * s);
+          const buf = await encodeDocumentToBuffer(doc, format, quality / 100, w, h);
+          const suffix = s === 1 ? '' : `@${s}x`;
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(new Blob([buf]));
+          a.download = `${baseName}${suffix}.${format}`;
+          a.click();
+          URL.revokeObjectURL(a.href);
+        }
+        setStatus(`Downloaded ${scales.length} file(s)`);
       }
-      setStatus(`Exported ${scales.length} file(s) to ${folder}`);
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Export failed');
     } finally {

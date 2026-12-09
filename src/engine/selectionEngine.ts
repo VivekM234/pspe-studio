@@ -271,3 +271,80 @@ export function refineSelectionMask(
   }
   return out;
 }
+
+export function combineSelectionMasks(
+  base: Uint8ClampedArray | null,
+  incoming: Uint8ClampedArray,
+  mode: 'replace' | 'add' | 'subtract' | 'intersect'
+): Uint8ClampedArray {
+  if (!base || mode === 'replace') return incoming;
+  const out = new Uint8ClampedArray(incoming.length);
+  for (let i = 0; i < incoming.length; i++) {
+    if (mode === 'add') out[i] = Math.max(base[i], incoming[i]);
+    else if (mode === 'subtract') out[i] = Math.max(0, base[i] - incoming[i]);
+    else out[i] = Math.min(base[i], incoming[i]);
+  }
+  return out;
+}
+
+export function modifySelectionMask(
+  mask: Uint8ClampedArray,
+  width: number,
+  height: number,
+  op: 'invert' | 'expand' | 'contract' | 'feather',
+  amount = 4
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(mask.length);
+  if (op === 'invert') {
+    for (let i = 0; i < mask.length; i++) out[i] = 255 - mask[i];
+    return out;
+  }
+  const r = Math.max(1, Math.round(amount));
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let acc = op === 'contract' ? 255 : 0;
+      let cnt = 0;
+      for (let dy = -r; dy <= r; dy += Math.max(1, Math.floor(r / 2))) {
+        const ny = Math.max(0, Math.min(height - 1, y + dy));
+        for (let dx = -r; dx <= r; dx += Math.max(1, Math.floor(r / 2))) {
+          const nx = Math.max(0, Math.min(width - 1, x + dx));
+          const v = mask[ny * width + nx];
+          if (op === 'expand') acc = Math.max(acc, v);
+          else if (op === 'contract') acc = Math.min(acc, v);
+          else {
+            acc += v;
+            cnt++;
+          }
+        }
+      }
+      out[y * width + x] = op === 'feather' ? Math.round(acc / Math.max(1, cnt)) : acc;
+    }
+  }
+  return out;
+}
+
+/** Extract boundary pixels of any selection mask for rendering exact marching-ants contours */
+export function extractSelectionBoundaryCoords(
+  mask: Uint8ClampedArray,
+  width: number,
+  height: number
+): Uint32Array {
+  const coords: number[] = [];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (mask[i] < 128) continue;
+      const isEdge =
+        x === 0 ||
+        y === 0 ||
+        x === width - 1 ||
+        y === height - 1 ||
+        mask[i - 1] < 128 ||
+        mask[i + 1] < 128 ||
+        mask[i - width] < 128 ||
+        mask[i + width] < 128;
+      if (isEdge) coords.push(i);
+    }
+  }
+  return new Uint32Array(coords);
+}
