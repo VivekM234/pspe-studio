@@ -1,6 +1,7 @@
 {
   "name": "photoshop-pe-desktop",
-  "version": "4.0.0",
+  "version": "4.0.1",
+  "author": "VivekM234 <vivekdmav@gmail.com>",
   "description": "Exact 1:1 Adobe Photoshop 2026 desktop replica with 2D Color Picker, Dynamic Curved Text, Select Subject, Remove Background, 3-Tier Dock, Navigator, Free Transform, Camera Raw, Neural Filters, 3D Studio, and Timeline",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -53,12 +54,14 @@
       "signAndEditExecutable": false
     },
     "mac": {
+      "identity": null,
       "target": [
         "dmg",
         "zip"
       ]
     },
     "linux": {
+      "category": "Graphics",
       "target": [
         "AppImage",
         "deb"
