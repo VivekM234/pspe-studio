@@ -1,16 +1,17 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
-import type { NewDocParams } from '../bridge/psScripts';
+import type { ColorMode } from '../engine/colorSpace';
 
-interface Preset {
-  category: string;
+export interface NewDocParams {
   name: string;
   width: number;
   height: number;
   dpi: number;
+  background: 'white' | 'black' | 'transparent';
+  colorMode: ColorMode;
 }
 
-const PRESETS: Preset[] = [
+const PRESETS = [
   { category: 'Web', name: 'Full HD (1920 × 1080)', width: 1920, height: 1080, dpi: 72 },
   { category: 'Web', name: '4K UHD (3840 × 2160)', width: 3840, height: 2160, dpi: 72 },
   { category: 'Photo', name: 'Landscape 6×4 in', width: 1800, height: 1200, dpi: 300 },
@@ -27,34 +28,28 @@ interface NewDocumentModalProps {
 
 export const NewDocumentModal: React.FC<NewDocumentModalProps> = ({ onClose, onCreate }) => {
   const [name, setName] = useState('Untitled-1');
-  const [width, setWidth] = useState(1920);
-  const [height, setHeight] = useState(1080);
+  const [width, setWidth] = useState(1280);
+  const [height, setHeight] = useState(720);
   const [dpi, setDpi] = useState(72);
   const [background, setBackground] = useState<'white' | 'black' | 'transparent'>('white');
+  const [colorMode, setColorMode] = useState<ColorMode>('RGB/8');
 
   return (
     <div className="ps-modal-backdrop">
       <div className="ps-modal" style={{ width: 680 }}>
         <div className="ps-modal-header">
           <span>New Document</span>
-          <button className="ps-icon-btn" onClick={onClose}>
-            <X size={14} />
-          </button>
+          <button className="ps-icon-btn" onClick={onClose}><X size={14} /></button>
         </div>
 
-        <div style={{ display: 'flex', minHeight: 340 }}>
-          {/* Presets */}
+        <div style={{ display: 'flex', minHeight: 350 }}>
           <div style={{ flex: 1, padding: 14, borderRight: '1px solid var(--ps-border)' }}>
             <div style={{ fontWeight: 600, marginBottom: 10, color: 'var(--ps-text-muted)' }}>PRESETS</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               {PRESETS.map((p) => (
                 <div
                   key={p.name}
-                  onClick={() => {
-                    setWidth(p.width);
-                    setHeight(p.height);
-                    setDpi(p.dpi);
-                  }}
+                  onClick={() => { setWidth(p.width); setHeight(p.height); setDpi(p.dpi); }}
                   style={{
                     background: width === p.width && height === p.height ? '#35495e' : '#242424',
                     border: `1px solid ${width === p.width && height === p.height ? 'var(--ps-accent)' : 'var(--ps-border-subtle)'}`,
@@ -73,7 +68,6 @@ export const NewDocumentModal: React.FC<NewDocumentModalProps> = ({ onClose, onC
             </div>
           </div>
 
-          {/* Preset Details */}
           <div style={{ width: 250, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontWeight: 600, color: 'var(--ps-text-muted)' }}>PRESET DETAILS</div>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -83,39 +77,25 @@ export const NewDocumentModal: React.FC<NewDocumentModalProps> = ({ onClose, onC
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <span>Width (px)</span>
-                <input
-                  className="ps-input"
-                  type="number"
-                  value={width}
-                  onChange={(e) => setWidth(Math.max(1, Number(e.target.value)))}
-                />
+                <input className="ps-input" type="number" value={width} onChange={(e) => setWidth(Math.max(1, Number(e.target.value)))} />
               </label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <span>Height (px)</span>
-                <input
-                  className="ps-input"
-                  type="number"
-                  value={height}
-                  onChange={(e) => setHeight(Math.max(1, Number(e.target.value)))}
-                />
+                <input className="ps-input" type="number" value={height} onChange={(e) => setHeight(Math.max(1, Number(e.target.value)))} />
               </label>
             </div>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span>Resolution (DPI)</span>
-              <input
-                className="ps-input"
-                type="number"
-                value={dpi}
-                onChange={(e) => setDpi(Math.max(1, Number(e.target.value)))}
-              />
+              <span>Color Mode</span>
+              <select className="ps-select" value={colorMode} onChange={(e) => setColorMode(e.target.value as ColorMode)}>
+                <option value="RGB/8">RGB Color (8-bit)</option>
+                <option value="RGB/16">RGB Color (16-bit)</option>
+                <option value="RGB/32 HDR">RGB Color (32-bit HDR Float)</option>
+                <option value="Lab/8">CIE Lab Color (8-bit)</option>
+              </select>
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <span>Background Contents</span>
-              <select
-                className="ps-select"
-                value={background}
-                onChange={(e) => setBackground(e.target.value as typeof background)}
-              >
+              <select className="ps-select" value={background} onChange={(e) => setBackground(e.target.value as typeof background)}>
                 <option value="white">White</option>
                 <option value="black">Black</option>
                 <option value="transparent">Transparent</option>
@@ -125,13 +105,8 @@ export const NewDocumentModal: React.FC<NewDocumentModalProps> = ({ onClose, onC
         </div>
 
         <div className="ps-modal-footer">
-          <button className="ps-btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            className="ps-btn primary"
-            onClick={() => onCreate({ name, width, height, dpi, background })}
-          >
+          <button className="ps-btn" onClick={onClose}>Cancel</button>
+          <button className="ps-btn primary" onClick={() => onCreate({ name, width, height, dpi, background, colorMode })}>
             Create
           </button>
         </div>

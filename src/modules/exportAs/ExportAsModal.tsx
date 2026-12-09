@@ -1,21 +1,14 @@
 import React, { useState } from 'react';
-import { X, Download } from 'lucide-react';
+import { Download, X } from 'lucide-react';
+import type { PsDocument } from '../../engine/documentModel';
+import { encodeDocumentToBuffer } from '../../engine/psdCodec';
 
 interface ExportAsModalProps {
-  docName: string;
-  docWidth: number;
-  docHeight: number;
+  doc: PsDocument;
   onClose: () => void;
-  onExportScale: (scale: number, format: 'png' | 'jpg' | 'webp', quality: number) => Promise<ArrayBuffer>;
 }
 
-export const ExportAsModal: React.FC<ExportAsModalProps> = ({
-  docName,
-  docWidth,
-  docHeight,
-  onClose,
-  onExportScale,
-}) => {
+export const ExportAsModal: React.FC<ExportAsModalProps> = ({ doc, onClose }) => {
   const [format, setFormat] = useState<'png' | 'jpg' | 'webp'>('png');
   const [quality, setQuality] = useState(90);
   const [scales, setScales] = useState<number[]>([1]);
@@ -27,19 +20,19 @@ export const ExportAsModal: React.FC<ExportAsModalProps> = ({
   };
 
   const handleExport = async () => {
-    if (scales.length === 0) return;
-    const folder = await window.desktopAPI?.selectFolder();
+    if (scales.length === 0 || !window.desktopAPI) return;
+    const folder = await window.desktopAPI.selectFolder();
     if (!folder) return;
 
     setExporting(true);
-    setStatus('Exporting...');
     try {
-      const baseName = docName.replace(/\.[^.]+$/, '');
+      const baseName = doc.name.replace(/\.[^.]+$/, '');
       for (const s of scales) {
-        const buf = await onExportScale(s, format, quality / 100);
+        const w = Math.round(doc.width * s);
+        const h = Math.round(doc.height * s);
+        const buf = await encodeDocumentToBuffer(doc, format, quality / 100, w, h);
         const suffix = s === 1 ? '' : `@${s}x`;
-        const outPath = `${folder}\\${baseName}${suffix}.${format}`;
-        await window.desktopAPI!.writeBuffer(outPath, buf);
+        await window.desktopAPI.writeBuffer(`${folder}\\${baseName}${suffix}.${format}`, buf);
       }
       setStatus(`Exported ${scales.length} file(s) to ${folder}`);
     } catch (err) {
@@ -53,10 +46,8 @@ export const ExportAsModal: React.FC<ExportAsModalProps> = ({
     <div className="ps-modal-backdrop">
       <div className="ps-modal" style={{ width: 520 }}>
         <div className="ps-modal-header">
-          <span>Export As...</span>
-          <button className="ps-icon-btn" onClick={onClose}>
-            <X size={14} />
-          </button>
+          <span>Export As... (Multi-Scale)</span>
+          <button className="ps-icon-btn" onClick={onClose}><X size={14} /></button>
         </div>
 
         <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -75,14 +66,7 @@ export const ExportAsModal: React.FC<ExportAsModalProps> = ({
                 <span>Quality</span>
                 <span>{quality}%</span>
               </div>
-              <input
-                type="range"
-                min={10}
-                max={100}
-                disabled={format === 'png'}
-                value={quality}
-                onChange={(e) => setQuality(Number(e.target.value))}
-              />
+              <input type="range" min={10} max={100} disabled={format === 'png'} value={quality} onChange={(e) => setQuality(Number(e.target.value))} />
             </div>
           </div>
 
@@ -90,12 +74,8 @@ export const ExportAsModal: React.FC<ExportAsModalProps> = ({
             <div style={{ marginBottom: 6, color: 'var(--ps-text-muted)' }}>Scale Suffixes</div>
             <div style={{ display: 'flex', gap: 8 }}>
               {[1, 2, 3].map((s) => (
-                <button
-                  key={s}
-                  className={`ps-btn ${scales.includes(s) ? 'primary' : ''}`}
-                  onClick={() => toggleScale(s)}
-                >
-                  {s}x ({Math.round(docWidth * s)}×{Math.round(docHeight * s)})
+                <button key={s} className={`ps-btn ${scales.includes(s) ? 'primary' : ''}`} onClick={() => toggleScale(s)}>
+                  {s}x ({Math.round(doc.width * s)}×{Math.round(doc.height * s)})
                 </button>
               ))}
             </div>
@@ -105,9 +85,7 @@ export const ExportAsModal: React.FC<ExportAsModalProps> = ({
         </div>
 
         <div className="ps-modal-footer">
-          <button className="ps-btn" onClick={onClose}>
-            Close
-          </button>
+          <button className="ps-btn" onClick={onClose}>Close</button>
           <button className="ps-btn primary" disabled={exporting || scales.length === 0} onClick={handleExport}>
             <Download size={13} /> {exporting ? 'Exporting...' : 'Export'}
           </button>

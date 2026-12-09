@@ -1,7 +1,7 @@
 {
   "name": "photoshop-pe-desktop",
-  "version": "1.0.0",
-  "description": "Photoshop-matched desktop photo editor powered by Photopea Live Messaging API and WebGL2 modules",
+  "version": "2.0.0",
+  "description": "Standalone Photoshop-matched desktop photo editor with PSD layers, Mixer Brush, Lab/32-bit HDR, Camera Raw, Neural Filters, 3D Studio, and Timeline Animation",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
@@ -14,15 +14,18 @@
     "dist:win": "npm run build && electron-builder --win nsis portable"
   },
   "dependencies": {
+    "ag-psd": "^34.2.5",
     "lucide-react": "^0.469.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "three": "^0.187.0",
     "zustand": "^5.0.2"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "@types/react": "^18.3.17",
     "@types/react-dom": "^18.3.5",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
     "electron": "^33.2.1",
