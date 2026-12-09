@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Sparkles, Wand2, X } from 'lucide-react';
+import { FlipHorizontal, FlipVertical, RotateCcw, RotateCw, Scissors, Sparkles, Wand2, X } from 'lucide-react';
 import {
   floodFillPixels,
   stampBrushDab,
@@ -66,6 +66,10 @@ export const CanvasViewport: React.FC = () => {
   const isFreeTransforming = useEditorStore((s) => s.isFreeTransforming);
   const transformDraft = useEditorStore((s) => s.transformDraft);
   const updateTransformDraft = useEditorStore((s) => s.updateTransformDraft);
+  const commitFreeTransform = useEditorStore((s) => s.commitFreeTransform);
+  const cancelFreeTransform = useEditorStore((s) => s.cancelFreeTransform);
+  const selectSubject = useEditorStore((s) => s.selectSubject);
+  const removeBackground = useEditorStore((s) => s.removeBackground);
   const cropDraft = useEditorStore((s) => s.cropDraft);
   const setCropDraft = useEditorStore((s) => s.setCropDraft);
 
@@ -783,7 +787,7 @@ export const CanvasViewport: React.FC = () => {
             />
           )}
 
-          {/* Free Transform Bounding Box (Ctrl+T) */}
+          {/* Free Transform Bounding Box (Ctrl+T — 8 handles + pivot crosshair like Photoshop 2026) */}
           {isFreeTransforming && transformDraft && (
             <div
               style={{
@@ -792,18 +796,55 @@ export const CanvasViewport: React.FC = () => {
                 top: transformDraft.y * zoom,
                 width: doc.width * transformDraft.scaleX * zoom,
                 height: doc.height * transformDraft.scaleY * zoom,
-                border: '1.5px solid #31a8ff',
+                border: '1.5px solid #1473e6',
                 transform: `rotate(${transformDraft.rotation}deg)`,
                 pointerEvents: 'none',
               }}
             >
+              {/* Center Pivot Crosshair */}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  width: 12,
+                  height: 12,
+                  borderRadius: '50%',
+                  border: '1.5px solid #fff',
+                  boxShadow: '0 0 0 1px #1473e6',
+                }}
+              />
+              {/* 8 White Square Handles */}
+              {[
+                { left: -4, top: -4 },
+                { left: '50%', top: -4, transform: 'translateX(-50%)' },
+                { right: -4, top: -4 },
+                { left: -4, top: '50%', transform: 'translateY(-50%)' },
+                { right: -4, top: '50%', transform: 'translateY(-50%)' },
+                { left: -4, bottom: -4 },
+                { left: '50%', bottom: -4, transform: 'translateX(-50%)' },
+              ].map((pos, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    position: 'absolute',
+                    ...pos,
+                    width: 8,
+                    height: 8,
+                    background: '#fff',
+                    border: '1px solid #1473e6',
+                  }}
+                />
+              ))}
+              {/* Interactive Bottom-Right Scale Handle */}
               <div
                 style={{
                   position: 'absolute',
                   right: -5,
                   bottom: -5,
-                  width: 10,
-                  height: 10,
+                  width: 9,
+                  height: 9,
                   background: '#fff',
                   border: '1px solid #1473e6',
                   pointerEvents: 'auto',
@@ -835,11 +876,11 @@ export const CanvasViewport: React.FC = () => {
                   top: -20,
                   left: '50%',
                   transform: 'translateX(-50%)',
-                  width: 12,
-                  height: 12,
+                  width: 11,
+                  height: 11,
                   borderRadius: '50%',
-                  background: '#31a8ff',
-                  border: '1px solid #fff',
+                  background: '#1473e6',
+                  border: '1.5px solid #fff',
                   pointerEvents: 'auto',
                   cursor: 'grab',
                 }}
@@ -947,8 +988,34 @@ export const CanvasViewport: React.FC = () => {
           )}
         </div>
 
-        {/* Photoshop Contextual Task Bar */}
-        {doc.selectionBounds && !quickMaskMode && (
+        {/* Photoshop 2026 Floating Contextual Task Bar (Transform / Selection / Default Subject) */}
+        {isFreeTransforming && transformDraft ? (
+          <div
+            style={{
+              position: 'absolute',
+              top: 12,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              background: '#323232',
+              border: '1px solid #4d4d4d',
+              borderRadius: 7,
+              padding: '4px 8px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              boxShadow: '0 6px 20px rgba(0,0,0,0.65)',
+              zIndex: 25,
+            }}
+          >
+            <button className="ps-icon-btn" title="Rotate 90° CCW" onClick={() => updateTransformDraft({ rotation: transformDraft.rotation - 90 })}><RotateCcw size={12} /></button>
+            <button className="ps-icon-btn" title="Rotate 90° CW" onClick={() => updateTransformDraft({ rotation: transformDraft.rotation + 90 })}><RotateCw size={12} /></button>
+            <button className="ps-icon-btn" title="Flip Horizontal" onClick={() => updateTransformDraft({ scaleX: -transformDraft.scaleX })}><FlipHorizontal size={12} /></button>
+            <button className="ps-icon-btn" title="Flip Vertical" onClick={() => updateTransformDraft({ scaleY: -transformDraft.scaleY })}><FlipVertical size={12} /></button>
+            <div style={{ width: 1, height: 14, background: '#555' }} />
+            <button className="ps-btn" style={{ padding: '2px 10px', fontSize: 11, borderRadius: 4 }} onClick={cancelFreeTransform}>Cancel</button>
+            <button className="ps-btn primary" style={{ padding: '2px 10px', fontSize: 11, borderRadius: 4 }} onClick={commitFreeTransform}>Done</button>
+          </div>
+        ) : doc.selectionBounds && !quickMaskMode ? (
           <div
             style={{
               position: 'absolute',
@@ -956,7 +1023,7 @@ export const CanvasViewport: React.FC = () => {
               left: '50%',
               transform: 'translateX(-50%)',
               background: '#323232',
-              border: '1px solid #555',
+              border: '1px solid #4d4d4d',
               borderRadius: 7,
               padding: '4px 8px',
               display: 'flex',
@@ -978,6 +1045,30 @@ export const CanvasViewport: React.FC = () => {
             <button className="ps-btn" style={{ padding: '3px 9px', fontSize: 11 }} onClick={() => setSelectionMask(null, null)}>
               Deselect
             </button>
+          </div>
+        ) : (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 28,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              background: '#323232',
+              border: '1px solid #4d4d4d',
+              borderRadius: 7,
+              padding: '4px 8px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              boxShadow: '0 6px 20px rgba(0,0,0,0.6)',
+              zIndex: 25,
+            }}
+          >
+            <button className="ps-icon-btn" onClick={selectSubject}><Sparkles size={12} /> Select subject</button>
+            <div style={{ width: 1, height: 14, background: '#505050' }} />
+            <button className="ps-icon-btn" onClick={removeBackground}><Scissors size={12} /> Remove background</button>
+            <div style={{ width: 1, height: 14, background: '#505050' }} />
+            <button className="ps-icon-btn" onClick={() => setActiveModal('camera-raw')}>Camera Raw</button>
           </div>
         )}
 

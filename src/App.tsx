@@ -1,14 +1,5 @@
 import React, { useCallback, useEffect } from 'react';
-import {
-  Camera,
-  FolderOpen,
-  History,
-  Info,
-  Palette,
-  Play,
-  Type,
-  X,
-} from 'lucide-react';
+import { Camera, FolderOpen, History, Info, Palette, Play, Type, X } from 'lucide-react';
 import { createNewDocument, createSolidLayer } from './engine/documentModel';
 import { applyEmboss as runEmboss } from './engine/filtersEngine';
 import { applySkinSmoothing as runSkinSmooth } from './engine/inpaintEngine';
@@ -17,13 +8,15 @@ import {
   useEditorStore,
   type BottomPanelTab,
   type DrawerPanelTab,
+  type MidPanelTab,
   type TopPanelTab,
 } from './store/useEditorStore';
 import { TitleBar } from './components/TitleBar';
 import { ToolPalette } from './components/ToolPalette';
 import { OptionsBar } from './components/OptionsBar';
 import { CanvasViewport } from './components/CanvasViewport';
-import { TopDockPanels } from './components/TopDockPanels';
+import { TopColorPanel } from './components/TopColorPanel';
+import { MidDockPanels } from './components/MidDockPanels';
 import { LayersPanel } from './components/LayersPanel';
 import { ActionsPanel, HistoryPanel, InfoPanel, TypeGlyphsPanel } from './components/RightPanels';
 import { HomeScreen } from './components/HomeScreen';
@@ -47,12 +40,20 @@ import { FilterDialog } from './modules/filters/FilterDialog';
 import { LiquifyModal } from './modules/filters/LiquifyModal';
 import { LayerStyleModal } from './modules/layers/LayerStyleModal';
 import { FillDialog, ImageSizeDialog } from './modules/dialogs/SimpleDialogs';
+import { SearchDiscoverModal } from './modules/dialogs/SearchDiscoverModal';
 
 const TOP_TABS: Array<{ id: TopPanelTab; label: string }> = [
   { id: 'color', label: 'Color' },
   { id: 'swatches', label: 'Swatches' },
+  { id: 'gradients', label: 'Gradients' },
+  { id: 'patterns', label: 'Patterns' },
+];
+
+const MID_TABS: Array<{ id: MidPanelTab; label: string }> = [
   { id: 'properties', label: 'Properties' },
-  { id: 'adjustments', label: 'Adjust' },
+  { id: 'adjustments', label: 'Adjustments' },
+  { id: 'libraries', label: 'Libraries' },
+  { id: 'navigator', label: 'Navigator' },
   { id: 'brush-settings', label: 'Brushes' },
 ];
 
@@ -68,7 +69,7 @@ const DRAWER_ICONS: Array<{ id: Exclude<DrawerPanelTab, null>; label: string; ic
   { id: 'type-glyphs', label: 'Character & Glyphs', icon: <Type size={14} /> },
   { id: 'info', label: 'Info Readout', icon: <Info size={14} /> },
   { id: 'luts', label: '3D LUTs', icon: <Palette size={14} /> },
-  { id: 'assets', label: 'Libraries', icon: <FolderOpen size={14} /> },
+  { id: 'assets', label: 'Assets', icon: <FolderOpen size={14} /> },
   { id: 'snapshots', label: 'Snapshots', icon: <Camera size={14} /> },
 ];
 
@@ -101,8 +102,11 @@ export const App: React.FC = () => {
   const setActiveModal = useEditorStore((s) => s.setActiveModal);
   const pendingAdjustment = useEditorStore((s) => s.pendingAdjustment);
   const pendingFilter = useEditorStore((s) => s.pendingFilter);
+
   const topTab = useEditorStore((s) => s.topTab);
   const setTopTab = useEditorStore((s) => s.setTopTab);
+  const midTab = useEditorStore((s) => s.midTab);
+  const setMidTab = useEditorStore((s) => s.setMidTab);
   const bottomTab = useEditorStore((s) => s.bottomTab);
   const setBottomTab = useEditorStore((s) => s.setBottomTab);
   const drawerTab = useEditorStore((s) => s.drawerTab);
@@ -128,6 +132,8 @@ export const App: React.FC = () => {
   const updateLayerEffects = useEditorStore((s) => s.updateLayerEffects);
   const setSelectionMask = useEditorStore((s) => s.setSelectionMask);
   const selectAll = useEditorStore((s) => s.selectAll);
+  const selectSubject = useEditorStore((s) => s.selectSubject);
+  const removeBackground = useEditorStore((s) => s.removeBackground);
   const modifySelection = useEditorStore((s) => s.modifySelection);
   const clearSelectedPixels = useEditorStore((s) => s.clearSelectedPixels);
   const fillSelectionOrLayer = useEditorStore((s) => s.fillSelectionOrLayer);
@@ -225,8 +231,7 @@ export const App: React.FC = () => {
               setStatusText(`Saved ${target}`);
             }
           } else {
-            const buf = await encodeDocumentToBuffer(doc, 'png');
-            downloadBufferBrowser(`${doc.name.replace(/\.[^.]+$/, '')}.png`, buf);
+            downloadBufferBrowser(`${doc.name.replace(/\.[^.]+$/, '')}.png`, await encodeDocumentToBuffer(doc, 'png'));
           }
           break;
         }
@@ -277,6 +282,8 @@ export const App: React.FC = () => {
         case 'select:all': selectAll(); break;
         case 'select:deselect': setSelectionMask(null, null); break;
         case 'select:inverse': modifySelection('invert'); break;
+        case 'select:subject': selectSubject(); break;
+        case 'quick:remove-bg': removeBackground(); break;
         case 'select:feather': modifySelection('feather', 4); break;
         case 'select:expand': modifySelection('expand', 4); break;
         case 'select:contract': modifySelection('contract', 4); break;
@@ -301,8 +308,10 @@ export const App: React.FC = () => {
         case 'view:fit': setZoom(0.72); setPan(0, 0); break;
         case 'window:plugins': setActiveModal('plugins'); break;
         case 'window:type': setDrawerTab('type-glyphs'); break;
+        case 'help:search': setActiveModal('search'); break;
         default:
           if (actionId.startsWith('top:')) setTopTab(actionId.slice(4) as TopPanelTab);
+          else if (actionId.startsWith('mid:')) setMidTab(actionId.slice(4) as MidPanelTab);
           else if (actionId.startsWith('bottom:')) setBottomTab(actionId.slice(7) as BottomPanelTab);
           else if (actionId.startsWith('drawer:')) setDrawerTab(actionId.slice(7) as Exclude<DrawerPanelTab, null>);
           break;
@@ -335,10 +344,13 @@ export const App: React.FC = () => {
       quickInvert,
       rasterizeActiveLayer,
       redo,
+      removeBackground,
       selectAll,
+      selectSubject,
       setActiveModal,
       setBottomTab,
       setDrawerTab,
+      setMidTab,
       setPan,
       setSelectionMask,
       setStatusText,
@@ -374,6 +386,7 @@ export const App: React.FC = () => {
         const k = e.key.toLowerCase();
         if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
         else if (k === 'z' && e.shiftKey) { e.preventDefault(); redo(); }
+        else if (k === 'f') { e.preventDefault(); setActiveModal('search'); }
         else if (k === 'a' && !e.shiftKey) { e.preventDefault(); selectAll(); }
         else if (k === 'a' && e.shiftKey) { e.preventDefault(); setActiveModal('camera-raw'); }
         else if (k === 'd') { e.preventDefault(); setSelectionMask(null, null); }
@@ -484,23 +497,16 @@ export const App: React.FC = () => {
           {showTimeline && <TimelinePanel />}
         </div>
 
-        {/* Photoshop Multi-Panel Right Dock */}
+        {/* Photoshop 2026 3-Tier Right Dock */}
         <div className="ps-right-dock">
-          {/* Icon Drawer Rail */}
           <div className="ps-dock-rail">
             {DRAWER_ICONS.map((d) => (
-              <button
-                key={d.id}
-                className={`ps-rail-btn ${drawerTab === d.id ? 'active' : ''}`}
-                onClick={() => setDrawerTab(d.id)}
-                title={d.label}
-              >
+              <button key={d.id} className={`ps-rail-btn ${drawerTab === d.id ? 'active' : ''}`} onClick={() => setDrawerTab(d.id)} title={d.label}>
                 {d.icon}
               </button>
             ))}
           </div>
 
-          {/* Expandable Flyout Drawer (History / Actions / Glyphs / Info / LUTs / Assets / Snapshots) */}
           {drawerTab && (
             <div className="ps-dock-columns" style={{ width: 255, borderRight: '1px solid var(--ps-border)' }}>
               <div className="ps-panel-tabs" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
@@ -521,10 +527,10 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {/* Main Stacked Photoshop Right Dock (Top: Color/Swatches/Properties/Adjustments/Brushes, Bottom: Layers/Channels/Paths) */}
           {showRightDock && (
             <div className="ps-dock-columns">
-              <div className="ps-panel-group" style={{ height: '42%' }}>
+              {/* Tier 1: Color | Swatches | Gradients | Patterns */}
+              <div className="ps-panel-group" style={{ height: 158, flexShrink: 0 }}>
                 <div className="ps-panel-tabs">
                   {TOP_TABS.map((t) => (
                     <button key={t.id} className={`ps-panel-tab ${topTab === t.id ? 'active' : ''}`} onClick={() => setTopTab(t.id)}>
@@ -533,11 +539,26 @@ export const App: React.FC = () => {
                   ))}
                 </div>
                 <div className="ps-panel-body">
-                  <TopDockPanels />
+                  <TopColorPanel />
                 </div>
               </div>
 
-              <div className="ps-panel-group" style={{ flex: 1 }}>
+              {/* Tier 2: Properties | Adjustments | Libraries | Navigator | Brushes */}
+              <div className="ps-panel-group" style={{ flex: 1, minHeight: 170 }}>
+                <div className="ps-panel-tabs">
+                  {MID_TABS.map((t) => (
+                    <button key={t.id} className={`ps-panel-tab ${midTab === t.id ? 'active' : ''}`} onClick={() => setMidTab(t.id)}>
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="ps-panel-body">
+                  <MidDockPanels />
+                </div>
+              </div>
+
+              {/* Tier 3: Layers | Channels | Paths */}
+              <div className="ps-panel-group" style={{ flex: 1, minHeight: 165 }}>
                 <div className="ps-panel-tabs">
                   {BOTTOM_TABS.map((t) => (
                     <button key={t.id} className={`ps-panel-tab ${bottomTab === t.id ? 'active' : ''}`} onClick={() => setBottomTab(t.id)}>
@@ -661,6 +682,13 @@ export const App: React.FC = () => {
             resizeActiveDocument(w, h);
             setActiveModal(null);
           }}
+        />
+      )}
+
+      {activeModal === 'search' && (
+        <SearchDiscoverModal
+          onClose={() => setActiveModal(null)}
+          onSelectAction={(id) => { void handleAction(id); }}
         />
       )}
 

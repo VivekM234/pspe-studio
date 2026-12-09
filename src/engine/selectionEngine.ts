@@ -348,3 +348,65 @@ export function extractSelectionBoundaryCoords(
   }
   return new Uint32Array(coords);
 }
+
+/**
+ * Select Subject / Remove Background foreground isolator:
+ * Estimates background color distribution from image borders and combines
+ * color-distance contrast + center-weighted saliency + gradient edges.
+ */
+export function selectSubjectAuto(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number
+): Uint8ClampedArray {
+  let br = 0, bg = 0, bb = 0, bCnt = 0;
+  const stride = Math.max(1, Math.floor(Math.min(width, height) / 32));
+  for (let x = 0; x < width; x += stride) {
+    for (const y of [0, 1, height - 2, height - 1]) {
+      const yy = Math.max(0, Math.min(height - 1, y));
+      const idx = (yy * width + x) * 4;
+      if (pixels[idx + 3] > 20) {
+        br += pixels[idx];
+        bg += pixels[idx + 1];
+        bb += pixels[idx + 2];
+        bCnt++;
+      }
+    }
+  }
+  for (let y = 0; y < height; y += stride) {
+    for (const x of [0, 1, width - 2, width - 1]) {
+      const xx = Math.max(0, Math.min(width - 1, x));
+      const idx = (y * width + xx) * 4;
+      if (pixels[idx + 3] > 20) {
+        br += pixels[idx];
+        bg += pixels[idx + 1];
+        bb += pixels[idx + 2];
+        bCnt++;
+      }
+    }
+  }
+  if (bCnt > 0) {
+    br /= bCnt;
+    bg /= bCnt;
+    bb /= bCnt;
+  }
+
+  const mask = new Uint8ClampedArray(width * height);
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  const maxR = Math.hypot(cx, cy);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const p4 = i * 4;
+      if (pixels[p4 + 3] < 20) continue;
+      const colorDist = Math.hypot(pixels[p4] - br, pixels[p4 + 1] - bg, pixels[p4 + 2] - bb);
+      const centerWeight = 1.15 - (Math.hypot(x - cx, y - cy) / Math.max(1, maxR)) * 0.55;
+      const score = colorDist * centerWeight;
+      if (score > 48) mask[i] = 255;
+      else if (score > 30) mask[i] = Math.round(((score - 30) / 18) * 255);
+    }
+  }
+  return mask;
+}

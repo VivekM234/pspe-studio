@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Home, Layers, Minus, Square, X } from 'lucide-react';
+import { Minus, Square, X } from 'lucide-react';
 import { useEditorStore } from '../store/useEditorStore';
 
 interface MenuItem {
@@ -20,9 +20,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
 
   const showHome = useEditorStore((s) => s.showHome);
   const setShowHome = useEditorStore((s) => s.setShowHome);
-  const workspaceName = useEditorStore((s) => s.workspaceName);
   const savedWorkspaces = useEditorStore((s) => s.savedWorkspaces);
-  const applyWorkspace = useEditorStore((s) => s.applyWorkspace);
   const saveCurrentWorkspace = useEditorStore((s) => s.saveCurrentWorkspace);
   const showTimeline = useEditorStore((s) => s.showTimeline);
   const setShowTimeline = useEditorStore((s) => s.setShowTimeline);
@@ -39,9 +37,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setOpenMenu(null);
-      }
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setOpenMenu(null);
     };
     window.addEventListener('mousedown', handleOutside);
     return () => window.removeEventListener('mousedown', handleOutside);
@@ -82,15 +78,15 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
       { label: 'Mode: RGB Color (32-bit HDR)', action: () => onAction('mode:rgb32') },
       { label: 'Mode: Lab Color (8-bit)', action: () => onAction('mode:lab') },
       { separator: true },
-      { label: 'Adjust → Brightness/Contrast...', action: () => onAction('adj:brightness-contrast') },
-      { label: 'Adjust → Levels...', shortcut: 'Ctrl+L', action: () => onAction('adj:levels') },
-      { label: 'Adjust → Curves...', shortcut: 'Ctrl+M', action: () => onAction('adj:curves') },
-      { label: 'Adjust → Hue/Saturation...', shortcut: 'Ctrl+U', action: () => onAction('adj:hue-saturation') },
-      { label: 'Adjust → Color Balance...', shortcut: 'Ctrl+B', action: () => onAction('adj:color-balance') },
-      { label: 'Adjust → Invert', shortcut: 'Ctrl+I', action: () => onAction('adj:invert') },
-      { label: 'Adjust → Desaturate', shortcut: 'Ctrl+Shift+U', action: () => onAction('adj:desaturate') },
-      { label: 'Adjust → Threshold...', action: () => onAction('adj:threshold') },
-      { label: 'Adjust → Posterize...', action: () => onAction('adj:posterize') },
+      { label: 'Adjustments → Brightness/Contrast...', action: () => onAction('adj:brightness-contrast') },
+      { label: 'Adjustments → Levels...', shortcut: 'Ctrl+L', action: () => onAction('adj:levels') },
+      { label: 'Adjustments → Curves...', shortcut: 'Ctrl+M', action: () => onAction('adj:curves') },
+      { label: 'Adjustments → Hue/Saturation...', shortcut: 'Ctrl+U', action: () => onAction('adj:hue-saturation') },
+      { label: 'Adjustments → Color Balance...', shortcut: 'Ctrl+B', action: () => onAction('adj:color-balance') },
+      { label: 'Adjustments → Invert', shortcut: 'Ctrl+I', action: () => onAction('adj:invert') },
+      { label: 'Adjustments → Desaturate', shortcut: 'Ctrl+Shift+U', action: () => onAction('adj:desaturate') },
+      { label: 'Adjustments → Threshold...', action: () => onAction('adj:threshold') },
+      { label: 'Adjustments → Posterize...', action: () => onAction('adj:posterize') },
       { separator: true },
       { label: 'Image Size...', shortcut: 'Ctrl+Alt+I', action: () => onAction('image:size') },
     ],
@@ -109,7 +105,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
     ],
     Type: [
       { label: 'Add Type Layer', action: () => onAction('type:add') },
-      { label: 'Variable Fonts & Glyphs Panel', action: () => onAction('window:type') },
+      { label: 'Character, Variable Fonts & Glyphs', action: () => onAction('window:type') },
       { label: 'Rasterize Type Layer', action: () => onAction('type:rasterize') },
     ],
     Select: [
@@ -117,9 +113,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
       { label: 'Deselect', shortcut: 'Ctrl+D', action: () => onAction('select:deselect') },
       { label: 'Inverse', shortcut: 'Ctrl+Shift+I', action: () => onAction('select:inverse') },
       { separator: true },
+      { label: 'Subject', action: () => onAction('select:subject') },
       { label: 'Color Range...', action: () => onAction('select:color-range') },
       { label: 'Focus Area...', action: () => onAction('select:focus-area') },
-      { label: 'Select and Mask (Refine Hair)...', action: () => onAction('select:refine') },
+      { label: 'Select and Mask...', action: () => onAction('select:refine') },
       { separator: true },
       { label: 'Modify → Feather (4px)', action: () => onAction('select:feather') },
       { label: 'Modify → Expand (4px)', action: () => onAction('select:expand') },
@@ -137,9 +134,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
       { label: 'Stylize → Emboss', action: () => onAction('flt:emboss') },
       { label: 'Other → High Pass...', action: () => onAction('flt:high-pass') },
     ],
-    '3D': [
-      { label: '3D Design & Modeling Studio...', action: () => onAction('3d:studio') },
-    ],
     View: [
       { label: 'Zoom In', shortcut: 'Ctrl++', action: () => onAction('view:zoom-in') },
       { label: 'Zoom Out', shortcut: 'Ctrl+-', action: () => onAction('view:zoom-out') },
@@ -150,43 +144,39 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
       { label: showGrid ? '✓ Pixel Grid' : 'Pixel Grid', action: () => setShowGrid(!showGrid) },
     ],
     Plugins: [
+      { label: '3D Design & Modeling Studio...', action: () => onAction('3d:studio') },
       { label: 'Plugin & Extension Manager...', action: () => onAction('window:plugins') },
     ],
     Window: [
       { label: 'Home Screen', action: () => setShowHome(!showHome) },
       { label: showTimeline ? '✓ Timeline' : 'Timeline', action: () => setShowTimeline(!showTimeline) },
       { separator: true },
-      { label: 'Color & Swatches', action: () => onAction('top:color') },
-      { label: 'Properties', action: () => onAction('top:properties') },
-      { label: 'Adjustments', action: () => onAction('top:adjustments') },
-      { label: 'Brush Settings', action: () => onAction('top:brush-settings') },
-      { label: 'Layers', action: () => onAction('bottom:layers') },
-      { label: 'Channels', action: () => onAction('bottom:channels') },
-      { label: 'Paths', action: () => onAction('bottom:paths') },
+      { label: 'Color / Swatches / Gradients / Patterns', action: () => onAction('top:color') },
+      { label: 'Properties', action: () => onAction('mid:properties') },
+      { label: 'Adjustments', action: () => onAction('mid:adjustments') },
+      { label: 'Navigator', action: () => onAction('mid:navigator') },
+      { label: 'Brush Settings', action: () => onAction('mid:brush-settings') },
+      { label: 'Layers / Channels / Paths', action: () => onAction('bottom:layers') },
       { separator: true },
       { label: 'History', action: () => onAction('drawer:history') },
       { label: 'Actions', action: () => onAction('drawer:actions') },
       { label: 'Character & Glyphs', action: () => onAction('drawer:type-glyphs') },
       { label: '3D LUT Studio', action: () => onAction('drawer:luts') },
-      { label: 'Asset Library', action: () => onAction('drawer:assets') },
-      { label: 'Snapshots', action: () => onAction('drawer:snapshots') },
       { label: 'Info Readout', action: () => onAction('drawer:info') },
+      { label: 'Snapshots', action: () => onAction('drawer:snapshots') },
       { separator: true },
-      { label: 'Save Workspace Layout...', action: () => saveCurrentWorkspace(`Custom-${savedWorkspaces.length + 1}`) },
+      { label: 'Save Custom Workspace...', action: () => saveCurrentWorkspace(`Custom-${savedWorkspaces.length + 1}`) },
+    ],
+    Help: [
+      { label: 'Discover / Quick Search Tools...', shortcut: 'Ctrl+F', action: () => onAction('help:search') },
+      { label: 'Photoshop Keyboard Shortcuts', action: () => onAction('help:search') },
     ],
   };
 
   return (
     <header className="ps-titlebar">
       <div className="ps-titlebar-left" ref={menuRef}>
-        <div className="ps-badge" title="PsPe Studio">Ps</div>
-        <button
-          className={`ps-icon-btn ${showHome ? 'active' : ''}`}
-          onClick={() => setShowHome(!showHome)}
-          title="Home"
-        >
-          <Home size={13} />
-        </button>
+        <div className="ps-badge" title="Adobe Photoshop 2026 Replica">Ps</div>
 
         <nav className="ps-menubar">
           {Object.entries(menus).map(([name, items]) => (
@@ -224,21 +214,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onAction }) => {
         </nav>
       </div>
 
-      <div className="ps-titlebar-right">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginRight: 8 }}>
-          <Layers size={12} color="var(--ps-text-muted)" />
-          <select
-            className="ps-select"
-            style={{ padding: '1px 5px', fontSize: 11, height: 20 }}
-            value={workspaceName}
-            onChange={(e) => applyWorkspace(e.target.value)}
-          >
-            {savedWorkspaces.map((w) => (
-              <option key={w.name} value={w.name}>{w.name}</option>
-            ))}
-          </select>
-        </div>
+      <div className="ps-titlebar-center">Adobe Photoshop 2026</div>
 
+      <div className="ps-titlebar-right">
         <button className="ps-win-btn" onClick={() => window.desktopAPI?.minimize()} title="Minimize"><Minus size={12} /></button>
         <button className="ps-win-btn" onClick={() => window.desktopAPI?.maximize()} title={isMaximized ? 'Restore' : 'Maximize'}><Square size={10} /></button>
         <button className="ps-win-btn close" onClick={() => window.desktopAPI?.close()} title="Close"><X size={13} /></button>

@@ -4,6 +4,7 @@ import {
   createMarqueeMask,
   selectColorRange,
   selectFocusArea,
+  selectSubjectAuto,
 } from '../src/engine/selectionEngine';
 import { contentAwareFill, replaceSky } from '../src/engine/inpaintEngine';
 
@@ -80,5 +81,24 @@ describe('selectionEngine & inpaintEngine', () => {
     }
     const skyReplaced = replaceSky(filled, w, h, newSky, 0.5, 0);
     expect(skyReplaced[0]).toBeGreaterThan(150);
+  });
+
+  it('isolates center foreground subject in selectSubjectAuto', () => {
+    const w = 24;
+    const h = 24;
+    const px = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const inCenter = x >= 8 && x <= 15 && y >= 8 && y <= 15;
+        px[idx] = inCenter ? 220 : 20;
+        px[idx + 1] = inCenter ? 40 : 20;
+        px[idx + 2] = inCenter ? 40 : 20;
+        px[idx + 3] = 255;
+      }
+    }
+    const mask = selectSubjectAuto(px, w, h);
+    expect(mask[12 * w + 12]).toBe(255);
+    expect(mask[1 * w + 1]).toBe(0);
   });
 });

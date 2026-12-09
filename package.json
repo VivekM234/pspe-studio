@@ -1,7 +1,7 @@
 {
   "name": "photoshop-pe-desktop",
-  "version": "3.0.0",
-  "description": "1:1 Photoshop-matched standalone desktop photo editor with PSD layers, Mixer/History/Dual Brushes, Lab/32-bit HDR, Camera Raw + Local Masks, Neural Filters, Content-Aware Fill, Sky Replacement, 3D Studio, and Timeline Animation",
+  "version": "4.0.0",
+  "description": "Exact 1:1 Adobe Photoshop 2026 desktop replica with 2D Color Picker, Dynamic Curved Text, Select Subject, Remove Background, 3-Tier Dock, Navigator, Free Transform, Camera Raw, Neural Filters, 3D Studio, and Timeline",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",

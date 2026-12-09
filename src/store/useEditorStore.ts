@@ -15,7 +15,7 @@ import {
   applyDesaturate,
   applyInvert,
 } from '../engine/filtersEngine';
-import { computeSelectionBounds, modifySelectionMask } from '../engine/selectionEngine';
+import { computeSelectionBounds, modifySelectionMask, selectSubjectAuto } from '../engine/selectionEngine';
 import type { AssetEntry, RecentFileEntry, SnapshotEntry } from '../types/desktop';
 
 export type ToolId =
@@ -72,7 +72,8 @@ export type ActiveModal =
   | 'liquify'
   | 'layer-style'
   | 'fill-dialog'
-  | 'image-size';
+  | 'image-size'
+  | 'search';
 
 export type AdjustmentKind =
   | 'brightness-contrast'
@@ -90,7 +91,8 @@ export type FilterKind =
   | 'high-pass'
   | 'add-noise';
 
-export type TopPanelTab = 'color' | 'swatches' | 'properties' | 'adjustments' | 'brush-settings';
+export type TopPanelTab = 'color' | 'swatches' | 'gradients' | 'patterns';
+export type MidPanelTab = 'properties' | 'adjustments' | 'libraries' | 'navigator' | 'brush-settings';
 export type BottomPanelTab = 'layers' | 'channels' | 'paths';
 export type DrawerPanelTab = null | 'history' | 'actions' | 'type-glyphs' | 'luts' | 'assets' | 'snapshots' | 'info';
 
@@ -109,6 +111,7 @@ export interface WorkspaceLayout {
   name: string;
   showTimeline: boolean;
   topTab: TopPanelTab;
+  midTab: MidPanelTab;
   bottomTab: BottomPanelTab;
   drawerTab: DrawerPanelTab;
   twoColTools: boolean;
@@ -155,6 +158,7 @@ interface EditorState {
   pendingAdjustment: AdjustmentKind;
   pendingFilter: FilterKind;
   topTab: TopPanelTab;
+  midTab: MidPanelTab;
   bottomTab: BottomPanelTab;
   drawerTab: DrawerPanelTab;
   showRightDock: boolean;
@@ -205,6 +209,7 @@ interface EditorState {
   openAdjustmentDialog: (kind: AdjustmentKind) => void;
   openFilterDialog: (kind: FilterKind) => void;
   setTopTab: (tab: TopPanelTab) => void;
+  setMidTab: (tab: MidPanelTab) => void;
   setBottomTab: (tab: BottomPanelTab) => void;
   setDrawerTab: (tab: DrawerPanelTab) => void;
   setShowRightDock: (show: boolean) => void;
@@ -240,6 +245,8 @@ interface EditorState {
 
   setSelectionMask: (mask: Uint8ClampedArray | null, bounds: PsDocument['selectionBounds']) => void;
   selectAll: () => void;
+  selectSubject: () => void;
+  removeBackground: () => void;
   modifySelection: (op: 'invert' | 'expand' | 'contract' | 'feather', amount?: number) => void;
   clearSelectedPixels: () => void;
   fillSelectionOrLayer: (fillWith: 'fg' | 'bg' | 'black' | 'white' | 'gray') => void;
@@ -290,11 +297,11 @@ interface EditorState {
 }
 
 const DEFAULT_WORKSPACES: WorkspaceLayout[] = [
-  { name: 'Essentials', showTimeline: false, topTab: 'color', bottomTab: 'layers', drawerTab: null, twoColTools: true },
-  { name: 'Photography', showTimeline: false, topTab: 'adjustments', bottomTab: 'layers', drawerTab: 'luts', twoColTools: false },
-  { name: 'Painting', showTimeline: false, topTab: 'brush-settings', bottomTab: 'layers', drawerTab: 'history', twoColTools: true },
-  { name: 'Motion', showTimeline: true, topTab: 'properties', bottomTab: 'layers', drawerTab: null, twoColTools: false },
-  { name: 'Typography', showTimeline: false, topTab: 'properties', bottomTab: 'layers', drawerTab: 'type-glyphs', twoColTools: false },
+  { name: 'Essentials', showTimeline: false, topTab: 'color', midTab: 'properties', bottomTab: 'layers', drawerTab: null, twoColTools: false },
+  { name: 'Photography', showTimeline: false, topTab: 'color', midTab: 'adjustments', bottomTab: 'layers', drawerTab: 'luts', twoColTools: false },
+  { name: 'Painting', showTimeline: false, topTab: 'swatches', midTab: 'brush-settings', bottomTab: 'layers', drawerTab: 'history', twoColTools: true },
+  { name: 'Motion', showTimeline: true, topTab: 'color', midTab: 'properties', bottomTab: 'layers', drawerTab: null, twoColTools: false },
+  { name: 'Typography', showTimeline: false, topTab: 'color', midTab: 'properties', bottomTab: 'layers', drawerTab: 'type-glyphs', twoColTools: false },
 ];
 
 const BUILTIN_PLUGINS: LoadedPlugin[] = [
@@ -314,9 +321,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   documents: [initialDoc],
   activeDocId: initialDoc.id,
   showHome: false,
-  activeTool: 'brush',
-  twoColTools: true,
-  fgColor: '#31a8ff',
+  activeTool: 'move',
+  twoColTools: false,
+  fgColor: '#d9b391',
   bgColor: '#ffffff',
   brush: DEFAULT_BRUSH_SETTINGS,
   mixerReservoir: { r: 49, g: 168, b: 255, remainingLoad: 0.85 },
@@ -326,7 +333,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   shapeType: 'rect',
   shapeStrokeWidth: 0,
   quickMaskMode: false,
-  showRulers: true,
+  showRulers: false,
   showGrid: false,
   zoom: 0.72,
   panX: 0,
@@ -342,6 +349,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   pendingAdjustment: 'brightness-contrast',
   pendingFilter: 'gaussian-blur',
   topTab: 'color',
+  midTab: 'properties',
   bottomTab: 'layers',
   drawerTab: null,
   showRightDock: true,
@@ -399,6 +407,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   openAdjustmentDialog: (pendingAdjustment) => set({ pendingAdjustment, activeModal: 'adjust-dialog' }),
   openFilterDialog: (pendingFilter) => set({ pendingFilter, activeModal: 'filter-dialog' }),
   setTopTab: (topTab) => set({ topTab, showRightDock: true }),
+  setMidTab: (midTab) => set({ midTab, showRightDock: true }),
   setBottomTab: (bottomTab) => set({ bottomTab, showRightDock: true }),
   setDrawerTab: (drawerTab) => set((s) => ({ drawerTab: s.drawerTab === drawerTab ? null : drawerTab })),
   setShowRightDock: (showRightDock) => set({ showRightDock }),
@@ -550,6 +559,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           align: 'left',
           anchorX: Math.round(x),
           anchorY: Math.round(y),
+          warpMode: 'none',
+          warpBend: 50,
         };
         layer.pixels = renderTextLayerPixels(layer);
         return { ...d, layers: [...d.layers, layer], activeLayerId: layer.id };
@@ -731,6 +742,34 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!doc) return;
     const mask = new Uint8ClampedArray(doc.width * doc.height).fill(255);
     get().setSelectionMask(mask, { x: 0, y: 0, w: doc.width, h: doc.height });
+  },
+
+  selectSubject: () => {
+    const doc = get().getActiveDoc();
+    const layer = doc?.layers.find((l) => l.id === doc.activeLayerId);
+    if (!doc || !layer) return;
+    const mask = selectSubjectAuto(layer.pixels, doc.width, doc.height);
+    get().setSelectionMask(mask, computeSelectionBounds(mask, doc.width, doc.height));
+    set({ statusText: 'Selected Subject' });
+  },
+
+  removeBackground: () => {
+    const doc = get().getActiveDoc();
+    const layer = doc?.layers.find((l) => l.id === doc.activeLayerId);
+    if (!doc || !layer) return;
+    const mask = selectSubjectAuto(layer.pixels, doc.width, doc.height);
+    set((s) => ({
+      documents: s.documents.map((d) =>
+        d.id === s.activeDocId
+          ? {
+              ...d,
+              layers: d.layers.map((l) => (l.id === d.activeLayerId ? { ...l, mask, maskEnabled: true } : l)),
+            }
+          : d
+      ),
+      statusText: 'Background removed via Layer Mask',
+    }));
+    get().pushHistory('Remove Background');
   },
 
   modifySelection: (op, amount = 4) => {
@@ -1089,7 +1128,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   saveCurrentWorkspace: (name) =>
     set((s) => {
-      const next: WorkspaceLayout = { name, showTimeline: s.showTimeline, topTab: s.topTab, bottomTab: s.bottomTab, drawerTab: s.drawerTab, twoColTools: s.twoColTools };
+      const next: WorkspaceLayout = { name, showTimeline: s.showTimeline, topTab: s.topTab, midTab: s.midTab, bottomTab: s.bottomTab, drawerTab: s.drawerTab, twoColTools: s.twoColTools };
       return { workspaceName: name, savedWorkspaces: [...s.savedWorkspaces.filter((w) => w.name !== name), next] };
     }),
 
@@ -1101,6 +1140,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         workspaceName: found.name,
         showTimeline: found.showTimeline,
         topTab: found.topTab,
+        midTab: found.midTab,
         bottomTab: found.bottomTab,
         drawerTab: found.drawerTab,
         twoColTools: found.twoColTools,
